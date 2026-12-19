@@ -8,37 +8,15 @@ from __future__ import annotations
 
 import numpy as np
 
+from sedstat import _core
 from sedstat.core.classification import ClassificationScheme
 from sedstat.core.results import Fractions
 
-# Stored as (lower_inclusive_µm, upper_exclusive_µm, Fractions_field_name)
-_BOUNDS_WENTWORTH: list[tuple[float, float, str]] = [
-    (0.0, 2.0, "clay"),
-    (2.0, 6.3, "fine_silt"),
-    (6.3, 20.0, "medium_silt"),
-    (20.0, 63.0, "coarse_silt"),  # silt/sand boundary at 63 µm
-    (63.0, 200.0, "fine_sand"),
-    (200.0, 630.0, "medium_sand"),
-    (630.0, 2000.0, "coarse_sand"),
-    (2000.0, np.inf, "gravel"),
-]
-
-_BOUNDS_USDA: list[tuple[float, float, str]] = [
-    (0.0, 2.0, "clay"),
-    (2.0, 6.3, "fine_silt"),
-    (6.3, 20.0, "medium_silt"),
-    (20.0, 50.0, "coarse_silt"),  # silt/sand boundary at 50 µm (USDA)
-    (50.0, 200.0, "fine_sand"),
-    (200.0, 630.0, "medium_sand"),
-    (630.0, 2000.0, "coarse_sand"),
-    (2000.0, np.inf, "gravel"),
-]
-
-_FRACTION_BOUNDS: dict[ClassificationScheme, list[tuple[float, float, str]]] = {
-    ClassificationScheme.GRADISTAT: _BOUNDS_WENTWORTH,
-    ClassificationScheme.FOLK_WARD_1957: _BOUNDS_WENTWORTH,
-    ClassificationScheme.USDA: _BOUNDS_USDA,
-    ClassificationScheme.ISO14688: _BOUNDS_WENTWORTH,
+_SILT_SAND_BOUNDARY_UM: dict[ClassificationScheme, float] = {
+    ClassificationScheme.GRADISTAT: 63.0,
+    ClassificationScheme.FOLK_WARD_1957: 63.0,
+    ClassificationScheme.USDA: 50.0,
+    ClassificationScheme.ISO14688: 63.0,
 }
 
 
@@ -57,22 +35,32 @@ def compute_fractions(
 
     Returns:
         Fractions: Percentages summing to 100 %.
+
+    Raises:
+        ValueError: If the two inputs differ in length, or the values sum to
+            zero over the classes that fall into a fraction.
     """
-    upper_bounds_um = np.asarray(upper_bounds_um, dtype=float)
-    values = np.asarray(values, dtype=float)
-
-    bounds = _FRACTION_BOUNDS[scheme]
-    totals: dict[str, float] = {name: 0.0 for _, _, name in bounds}
-
-    for ub, val in zip(upper_bounds_um, values, strict=True):
-        for lo, hi, name in bounds:
-            if lo <= ub < hi:
-                totals[name] += float(val)
-                break
-
-    total = sum(totals.values())
-    if total == 0:
-        raise ValueError("Total is zero — all values are zero or no classes match known fractions.")
-
-    scale = 100.0 / total
-    return Fractions(**{name: totals[name] * scale for _, _, name in bounds})
+    (
+        clay,
+        fine_silt,
+        medium_silt,
+        coarse_silt,
+        fine_sand,
+        medium_sand,
+        coarse_sand,
+        gravel,
+    ) = _core.compute_fractions(
+        np.asarray(upper_bounds_um, dtype=float).tolist(),
+        np.asarray(values, dtype=float).tolist(),
+        _SILT_SAND_BOUNDARY_UM[scheme],
+    )
+    return Fractions(
+        clay=clay,
+        fine_silt=fine_silt,
+        medium_silt=medium_silt,
+        coarse_silt=coarse_silt,
+        fine_sand=fine_sand,
+        medium_sand=medium_sand,
+        coarse_sand=coarse_sand,
+        gravel=gravel,
+    )

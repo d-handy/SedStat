@@ -4,9 +4,10 @@
 mod _core {
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
-    use sedstat_core::stokes;
+    use sedstat_core::fractions::{self, SiltSandBoundary};
+    use sedstat_core::{percentiles, stokes};
 
-    fn value_error(e: stokes::StokesError) -> PyErr {
+    fn value_error(e: impl std::fmt::Display) -> PyErr {
         PyValueError::new_err(e.to_string())
     }
 
@@ -40,5 +41,47 @@ mod _core {
     ) -> PyResult<f64> {
         stokes::stokes_settling_time_s(diameter_um, depth_cm, temp_c, particle_density_g_cm3)
             .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn compute_percentile(cumul: Vec<f64>, boundaries_um: Vec<f64>, pct: f64) -> PyResult<f64> {
+        percentiles::compute_percentile(&cumul, &boundaries_um, pct).map_err(value_error)
+    }
+
+    /// Returns P5, P10, P16, P25, P50, P75, P84, P90, P95.
+    #[pyfunction]
+    fn compute_percentiles(cumul: Vec<f64>, boundaries_um: Vec<f64>) -> PyResult<[f64; 9]> {
+        let p = percentiles::compute_percentiles(&cumul, &boundaries_um).map_err(value_error)?;
+        Ok([p.p5, p.p10, p.p16, p.p25, p.p50, p.p75, p.p84, p.p90, p.p95])
+    }
+
+    /// Returns clay, fine/medium/coarse silt, fine/medium/coarse sand, gravel.
+    #[pyfunction]
+    fn compute_fractions(
+        upper_bounds_um: Vec<f64>,
+        values: Vec<f64>,
+        silt_sand_boundary_um: f64,
+    ) -> PyResult<[f64; 8]> {
+        let boundary = if silt_sand_boundary_um == 63.0 {
+            SiltSandBoundary::Um63
+        } else if silt_sand_boundary_um == 50.0 {
+            SiltSandBoundary::Um50
+        } else {
+            return Err(PyValueError::new_err(format!(
+                "silt_sand_boundary_um must be 63 or 50; got {silt_sand_boundary_um:?}."
+            )));
+        };
+        let f = fractions::compute_fractions(&upper_bounds_um, &values, boundary)
+            .map_err(value_error)?;
+        Ok([
+            f.clay,
+            f.fine_silt,
+            f.medium_silt,
+            f.coarse_silt,
+            f.fine_sand,
+            f.medium_sand,
+            f.coarse_sand,
+            f.gravel,
+        ])
     }
 }
