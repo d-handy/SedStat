@@ -15,25 +15,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-gui = [
-    "PySide6>=6.6",
+plot = [
     "matplotlib>=3.8",
-    "seaborn>=0.13",
-    "pandas>=2.1",
 ]
-
-[project.scripts]
-sedstat = "sedstat.gui.app:main"
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
-    "pytest-qt>=4.4",
     "ruff>=0.16",
     "mypy>=1.10",
     "xenon>=0.9.1",
     "pre-commit>=3.7",
-    "pandas-stubs>=2.1",
     "bandit>=1.7",
     "vulture>=2.11",
     "pylint>=3.2",
@@ -65,10 +57,6 @@ known-first-party = ["sedstat"]
 
 [tool.mypy]
 python_version = "3.11"
-
-[[tool.mypy.overrides]]
-module = "seaborn.*"
-ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
 module = "scipy.*"

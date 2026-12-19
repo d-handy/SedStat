@@ -34,3 +34,4 @@ new record, set the old one to `superseded by NNNN` and link both ways.
 
 | No. | Title | Status |
 |---|---|---|
+| [0001](0001-move-gui-out.md) | Move the GUI out of SedStat | accepted |
