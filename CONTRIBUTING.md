@@ -220,6 +220,7 @@ Branch names and commit messages share one set of types:
 | `fix` | Bug fixes |
 | `docs` | Documentation only |
 | `test` | Test-only changes |
+| `refactor` | Code changes that neither fix a bug nor add a feature |
 | `chore` | Cleanup, tooling, configuration, dependencies |
 
 ### Branch creation
