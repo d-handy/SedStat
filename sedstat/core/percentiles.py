@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from sedstat import _core
 from sedstat.core.results import Percentiles
 
 
@@ -30,8 +31,8 @@ def compute_percentile(cumul: np.ndarray, boundaries_um: np.ndarray, pct: float)
             with the true lower bound of the first class in
             ``boundaries_um`` — without it, percentiles that fall inside
             the first class clamp to that class's own upper bound instead
-            of interpolating within it (``np.interp`` clamps rather than
-            extrapolates below ``cumul[0]``).
+            of interpolating within it (below ``cumul[0]`` the result is
+            clamped, not extrapolated).
         boundaries_um: Upper class boundaries in µm, same length N (or, with
             the leading anchor point above, the first class's *lower* bound
             followed by every class's upper bound).
@@ -41,6 +42,10 @@ def compute_percentile(cumul: np.ndarray, boundaries_um: np.ndarray, pct: float)
     Returns:
         The interpolated grain diameter in µm.
 
+    Raises:
+        ValueError: If *cumul* is empty or its length differs from
+            *boundaries_um*.
+
     Example:
         >>> import numpy as np
         >>> cumul = np.array([0.0, 20.0, 60.0, 100.0])
@@ -48,9 +53,11 @@ def compute_percentile(cumul: np.ndarray, boundaries_um: np.ndarray, pct: float)
         >>> round(compute_percentile(cumul, boundaries, 50.0), 1)
         56.2
     """
-    phi = -np.log2(np.asarray(boundaries_um, dtype=float) / 1000.0)
-    phi_val = float(np.interp(pct, cumul, phi))
-    return 1000.0 * 2.0**-phi_val
+    return _core.compute_percentile(
+        np.asarray(cumul, dtype=float).tolist(),
+        np.asarray(boundaries_um, dtype=float).tolist(),
+        pct,
+    )
 
 
 def compute_percentiles(cumul: np.ndarray, boundaries_um: np.ndarray) -> Percentiles:
@@ -68,15 +75,15 @@ def compute_percentiles(cumul: np.ndarray, boundaries_um: np.ndarray) -> Percent
 
     Returns:
         Percentiles: Named percentile values plus derived ratios.
+
+    Raises:
+        ValueError: If *cumul* is empty or its length differs from
+            *boundaries_um*.
     """
+    p5, p10, p16, p25, p50, p75, p84, p90, p95 = _core.compute_percentiles(
+        np.asarray(cumul, dtype=float).tolist(),
+        np.asarray(boundaries_um, dtype=float).tolist(),
+    )
     return Percentiles(
-        p5=compute_percentile(cumul, boundaries_um, 5),
-        p10=compute_percentile(cumul, boundaries_um, 10),
-        p16=compute_percentile(cumul, boundaries_um, 16),
-        p25=compute_percentile(cumul, boundaries_um, 25),
-        p50=compute_percentile(cumul, boundaries_um, 50),
-        p75=compute_percentile(cumul, boundaries_um, 75),
-        p84=compute_percentile(cumul, boundaries_um, 84),
-        p90=compute_percentile(cumul, boundaries_um, 90),
-        p95=compute_percentile(cumul, boundaries_um, 95),
+        p5=p5, p10=p10, p16=p16, p25=p25, p50=p50, p75=p75, p84=p84, p90=p90, p95=p95
     )
