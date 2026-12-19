@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@v7
@@ -50,6 +50,7 @@ jobs:
           tests/test_reference_distributions.py
           tests/test_io_beckman_coulter.py
           tests/test_io_sieve_pipette.py
+          tests/test_core_extension.py
 
   full-suite:
     name: Full suite including planned modules (informational)

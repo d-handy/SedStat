@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `plot` extra with matplotlib for `sedstat.plotting` (#25)
 
+### Changed
+
+- maturin replaces hatchling as the build backend, and installing from
+  source needs Rust 1.100 or later. A Rust extension `sedstat._core` will
+  take over the core computations module by module (#26)
+
 ### Removed
 
 - The planned desktop application: the `gui` extra, the `sedstat` command,
