@@ -15,7 +15,8 @@ Plotting samples on a sand-silt-clay ternary diagram, as overlaid cumulative cur
 
 ## Installation
 
-Requires Python ≥ 3.11.
+Requires Python ≥ 3.11. Installing from source also needs Rust ≥ 1.100
+(<https://rustup.rs>), because part of the core is compiled.
 
 ```bash
 # Core library and file readers
@@ -35,7 +36,8 @@ pip install -e ".[plot]"
 uv sync --extra plot --dev
 uv run pytest tests/test_statistics.py tests/test_classification.py tests/test_fractions.py \
                tests/test_stokes.py tests/test_reference_distributions.py \
-               tests/test_io_beckman_coulter.py tests/test_io_sieve_pipette.py -q
+               tests/test_io_beckman_coulter.py tests/test_io_sieve_pipette.py \
+               tests/test_core_extension.py -q
 ```
 
 The full `uv run pytest tests/ -q` aborts during collection:

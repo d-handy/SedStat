@@ -164,7 +164,10 @@ When filing a feature request:
 
 ## Environment setup
 
-1. Clone the repository and install [uv](https://docs.astral.sh/uv/):
+1. Install [uv](https://docs.astral.sh/uv/) and Rust 1.100 or later
+   (<https://rustup.rs>), then clone the repository. `uv sync` compiles the
+   Rust extension `sedstat._core`; `uv run` rebuilds it when a file under
+   `crates/` changes.
 
    ```bash
    git clone <repo-url>
@@ -286,6 +289,9 @@ uv run xenon --max-absolute B --max-modules B --max-average A sedstat
 uv run bandit -r sedstat
 uv run vulture sedstat tests --min-confidence 80
 uv run pylint --disable=all --enable=duplicate-code sedstat
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 ```
 
 ### Code organisation
@@ -295,6 +301,12 @@ uv run pylint --disable=all --enable=duplicate-code sedstat
 | `sedstat.core` | Statistics, classification, fractions, percentiles, Stokes' law, bimodality |
 | `sedstat.io` | File readers/writers: Beckman Coulter LS (`.$av`), sieve/pipette CSV |
 | `sedstat.plotting` | Matplotlib figure factories |
+| `crates/sedstat-core` | Rust port of `sedstat.core`, no Python dependency |
+| `crates/sedstat-py` | PyO3 bindings, built as `sedstat._core` |
+
+The core moves to Rust one module at a time
+(see [ADR 0002](docs/adr/0002-port-core-to-rust.md)). The Python API in
+`sedstat.core` stays the same and calls `sedstat._core` for ported modules.
 
 SedStat is a library. The desktop application is a separate project that
 depends on it (see [ADR 0001](docs/adr/0001-move-gui-out.md)), so no module

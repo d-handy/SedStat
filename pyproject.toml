@@ -32,11 +32,25 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+# 1.9.4 is the first version that sets PYO3_BUILD_EXTENSION_MODULE itself,
+# which replaces PyO3's deprecated extension-module feature.
+requires = ["maturin>=1.9.4,<2.0"]
+build-backend = "maturin"
 
-[tool.hatch.build.targets.wheel]
-packages = ["sedstat"]
+[tool.maturin]
+manifest-path = "crates/sedstat-py/Cargo.toml"
+module-name = "sedstat._core"
+
+[tool.uv]
+# uv rebuilds an editable install only when a cache key changes. The default
+# is pyproject.toml alone, so Rust changes would not reach the extension.
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
+]
 
 [tool.ruff]
 line-length = 100
