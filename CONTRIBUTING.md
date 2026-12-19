@@ -13,14 +13,12 @@ Contributions we accept:
 * **Bug reports**
   * Incorrect statistical output
   * File-format parsing failures (`.$av` exports, sieve/pipette CSV)
-  * GUI crashes, incorrect plots, or incorrect classification results
+  * Incorrect plots or classification results
 * **Feature development**
-  * GUI/UX improvements
   * New plot types or export formats
   * New statistical methods
 * **Tests**
   * Unit tests for statistics/classification logic
-  * Widget/GUI tests (`pytest-qt`)
 * **Documentation**
   * Docstrings for non-obvious methods
   * This guide and the README
@@ -31,8 +29,7 @@ At this time, we do not accept:
   corresponding user-configurable setting and a discussion in the issue
   tracker. See *Best practices* below.
 * New third-party dependencies without prior agreement
-* Swapping the GUI toolkit (PySide6) or plotting library
-  (matplotlib/seaborn) for an alternative
+* Swapping the plotting library (matplotlib) for an alternative
 
 ## Ground rules
 
@@ -156,13 +153,13 @@ Issues are tracked in the GitHub issue tracker and follow a structured format.
 When filing a bug:
 1. State the expected and actual behaviour.
 2. Name the affected file and line number if known.
-3. Provide a minimal reproduction: a sample file or CSV snippet, GUI steps
-   to reproduce, or a short Python snippet.
+3. Provide a minimal reproduction: a sample file, a CSV snippet, or a short
+   Python snippet.
 
 When filing a feature request:
 1. State the problem it solves, not just the desired solution.
-2. Describe the proposed change at the level of functions, widgets, or
-   plot parameters.
+2. Describe the proposed change at the level of functions or plot
+   parameters.
 3. Note any prerequisites (other features, new dependencies).
 
 ## Environment setup
@@ -172,7 +169,7 @@ When filing a feature request:
    ```bash
    git clone <repo-url>
    cd SedStat
-   uv sync --extra gui --dev
+   uv sync --extra plot --dev
    ```
 
 2. Run the test suite:
@@ -181,23 +178,15 @@ When filing a feature request:
    uv run pytest tests/ -q
    ```
 
-3. Run the desktop app:
-
-   ```bash
-   uv run sedstat
-   ```
-
 SedStat has no server-side component, so there is no database or
-credentials to configure. Tests run headlessly
-(`QT_QPA_PLATFORM=offscreen`, set in `tests/conftest.py`), so no display
-is required either.
+credentials to configure.
 
 ## Best practices
 
 * **No unnecessary comments.** Only add a comment when the *why* is non-obvious: a hidden constraint, a subtle invariant, or a workaround for a specific bug. Do not describe what the code does.
 * **No speculative abstractions.** Three similar lines are better than a premature helper. Only generalise when there are three or more concrete call sites.
 * **No broad exception handling.** Catch only the specific exception types that can actually occur. Never use bare `except Exception`.
-* **Validate at system boundaries only.** Trust numpy/scipy/Qt guarantees internally. Validate user input and data parsed from external files (`.$av`, CSV).
+* **Validate at system boundaries only.** Trust numpy/scipy guarantees internally. Validate user input and data parsed from external files (`.$av`, CSV).
 * **Methodological decisions are user-configurable, not hardcoded.** A statistical or classification choice that isn't the single obviously-correct answer (a reconciliation strategy, a rounding convention, an interpolation method) needs a discussion first and should end up as a real parameter or setting, not something picked once and hardcoded.
 
 ## Coding style
@@ -298,21 +287,17 @@ uv run vulture sedstat tests --min-confidence 80
 uv run pylint --disable=all --enable=duplicate-code sedstat
 ```
 
-On Linux, PySide6 needs a handful of system Qt libraries even under the
-offscreen platform. See `.github/workflows/ci.yml` for the exact list if
-imports fail.
-
 ### Code organisation
 
 | Package | Scope |
 |---|---|
 | `sedstat.core` | Statistics, classification, fractions, percentiles, Stokes' law, bimodality |
 | `sedstat.io` | File readers/writers: Beckman Coulter LS (`.$av`), sieve/pipette CSV |
-| `sedstat.gui` | Desktop app: main window, dialogs, embedded plot widgets |
-| `sedstat.plotting` | Standalone, Qt-free matplotlib figure factories, shared by the GUI and the Python API |
+| `sedstat.plotting` | Matplotlib figure factories |
 
-`sedstat.plotting` functions must stay usable without a `QApplication`,
-since they are also called directly as the standalone Python API.
+SedStat is a library. The desktop application is a separate project that
+depends on it (see [ADR 0001](docs/adr/0001-move-gui-out.md)), so no module
+here imports Qt.
 
 ### Releases
 

@@ -9,6 +9,6 @@ body:
   - type: textarea
     attributes:
       label: How to reproduce
-      description: Sample file, CSV snippet, GUI steps or Python snippet.
+      description: Sample file, CSV snippet or Python snippet.
     validations:
       required: true

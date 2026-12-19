@@ -7,9 +7,9 @@
 
 Grain size distribution analysis for laser granulometer data and classical sieve/pipette lab workflows. All five statistical methods from Blott & Pye (2001) are implemented: arithmetic, geometric, and logarithmic moments, plus graphical statistics in logarithmic and geometric form. These feed percentiles, Wentworth-scale grain-size fractions, and textual classifications for sorting, skewness, kurtosis, and grain-size class, forming the basis for texture analysis.
 
-Plotting samples on a sand-silt-clay ternary diagram, as overlaid cumulative curves, or as a stratigraphic heatmap against depth is planned, as is a desktop application that wraps the same statistics.
+Plotting samples on a sand-silt-clay ternary diagram, as overlaid cumulative curves, or as a stratigraphic heatmap against depth is planned. A desktop application will be a separate project that uses SedStat as a library.
 
-**Current state.** `sedstat.core` (statistics, classification, fractions, percentiles, Stokes' law, bimodality) and `sedstat.io` (Beckman Coulter LS `.$av` files, sieve/pipette CSV) are usable today from Python. `sedstat.plotting` and `sedstat.gui` are not written yet, so anything involving figures or the desktop application does not work in this version.
+**Current state.** `sedstat.core` (statistics, classification, fractions, percentiles, Stokes' law, bimodality) and `sedstat.io` (Beckman Coulter LS `.$av` files, sieve/pipette CSV) are usable today from Python. `sedstat.plotting` is not written yet, so figures do not work in this version.
 
 <p align="right">(<a href="#top">top</a>)</p>
 
@@ -21,9 +21,8 @@ Requires Python ≥ 3.11.
 # Core library and file readers
 pip install -e .
 
-# Also pull in the GUI and plotting dependencies (PySide6, matplotlib,
-# seaborn, pandas). The modules that use them are still being written.
-pip install -e ".[gui]"
+# Also pull in matplotlib for sedstat.plotting, which is still being written
+pip install -e ".[plot]"
 ```
 
 <p align="right">(<a href="#top">top</a>)</p>
@@ -33,15 +32,14 @@ pip install -e ".[gui]"
 
 
 ```bash
-uv sync --extra gui --dev
+uv sync --extra plot --dev
 uv run pytest tests/test_statistics.py tests/test_classification.py tests/test_fractions.py \
                tests/test_stokes.py tests/test_reference_distributions.py \
                tests/test_io_beckman_coulter.py tests/test_io_sieve_pipette.py -q
 ```
 
-The full `uv run pytest tests/ -q` aborts during collection. The test suite
-covers the whole planned package, so ten of its files import `sedstat.gui`
-or `sedstat.plotting`, which do not exist yet.
+The full `uv run pytest tests/ -q` aborts during collection:
+`tests/test_plotting.py` imports `sedstat.plotting`, which does not exist yet.
 
 <p align="right">(<a href="#top">top</a>)</p>
 
@@ -105,13 +103,6 @@ Wentworth fractions. `result.to_dict()` flattens all of it into one row.
 The classification scheme is selectable: `compute_all(..., scheme=ClassificationScheme.USDA)`
 moves the silt/sand boundary to 50 µm, and `ISO14688` adds that standard's
 subdivisions of the coarse end.
-
-<p align="right">(<a href="#top">top</a>)</p>
-
-### Desktop application
-
-Not available yet. Once `sedstat.gui` lands, the installed `sedstat` command
-starts it.
 
 <p align="right">(<a href="#top">top</a>)</p>
 
