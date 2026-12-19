@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - maturin replaces hatchling as the build backend, and installing from
   source needs Rust 1.100 or later. A Rust extension `sedstat._core` will
   take over the core computations module by module (#26)
+- `sedstat.core.stokes` computes in Rust; results are unchanged. Error
+  messages show the rejected value as a float (`got 41.0` for an input of
+  `41`) and NaN as `NaN` (#26)
 
 ### Removed
 
