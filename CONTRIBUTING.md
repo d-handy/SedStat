@@ -294,6 +294,22 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+### Documentation
+
+The documentation site is built with Sphinx from `docs/` and published to
+GitHub Pages from `main`. Pages are Markdown (MyST); the API reference
+comes from the docstrings. Sphinx 9.2 needs Python 3.13 or later, so the
+docs use their own environment next to `.venv`:
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-docs uv sync --python 3.14 --no-dev --group docs
+UV_PROJECT_ENVIRONMENT=.venv-docs uv run --no-sync sphinx-build -W --keep-going -b html docs docs/_build/html
+```
+
+CI runs the same build on every pull request and fails on warnings. A
+public name added to `__all__` in `sedstat.core` or `sedstat.io` appears in
+the API reference without further changes.
+
 ### Code organisation
 
 | Package | Scope |

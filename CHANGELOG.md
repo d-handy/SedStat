@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `plot` extra with matplotlib for `sedstat.plotting` (#25)
+- Documentation site on GitHub Pages with an API reference built from the
+  docstrings (#32)
 
 ### Changed
 
