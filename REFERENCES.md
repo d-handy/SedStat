@@ -5,6 +5,10 @@ statistics package for the analysis of unconsolidated sediments. *Earth
 Surface Processes and Landforms*, 26(11), 1237–1248.
 https://doi.org/10.1002/esp.261
 
+Folk, R. L. & Ward, W. C. (1957). Brazos River bar: a study in the
+significance of grain size parameters. *Journal of Sedimentary Petrology*,
+27(1), 3–26. https://doi.org/10.1306/74D70646-2B21-11D7-8648000102C1865D
+
 Dietze, M., Schulte, P. & Dietze, E. (2022). Application of end-member
 modelling to grain-size data: Constraints and limitations. *Sedimentology*,
 69(2), 845–863. https://doi.org/10.1111/sed.12929
