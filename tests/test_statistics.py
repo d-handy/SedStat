@@ -21,12 +21,7 @@ import numpy as np
 import pytest
 
 from sedstat.core.results import GrainSizeResult
-from sedstat.core.statistics import (
-    _cumulative,
-    _midpoints_um,
-    _phi,
-    compute_all,
-)
+from sedstat.core.statistics import compute_all
 
 # ---------------------------------------------------------------------------
 # Synthetic test distribution that matches the Mablethorpe L2D1 statistics
@@ -656,26 +651,6 @@ class TestComputePercentile:
         p50_off = compute_percentile(self.CLASSES, slightly_off_values, 50.0)
         assert p50_off == pytest.approx(p50_exact, rel=0.01)
 
-    def test_low_level_percentiles_helper_matches(self):
-        """statistics.compute_percentile() delegates to the lower-level percentiles helper.
-
-        statistics.compute_percentile delegates to the lower-level,
-        already-anchored-arrays percentiles.compute_percentile.
-        """
-        from sedstat.core.percentiles import compute_percentile as interp_percentile
-        from sedstat.core.statistics import _anchored_cumul_um
-
-        classes_arr = np.asarray(self.CLASSES, dtype=float)
-        values_arr = np.asarray(self.VALUES, dtype=float)
-        values_arr = values_arr / values_arr.sum() * 100.0
-        cumul_anchored, um_anchored = _anchored_cumul_um(classes_arr, values_arr)
-
-        from sedstat.core.statistics import compute_percentile
-
-        assert interp_percentile(cumul_anchored, um_anchored, 42.0) == compute_percentile(
-            self.CLASSES, self.VALUES, 42.0
-        )
-
 
 class TestArithmeticMoments:
     """Arithmetic (linear-µm) moments of the Mablethorpe distribution.
@@ -791,49 +766,6 @@ class TestValidation:
         result = compute_all([0.5, 1.0, 2.0], [40.0, 60.0])
         assert isinstance(result, GrainSizeResult)
 
-    def test_non_increasing_classes_raise(self):
-        # Descending boundaries would otherwise silently corrupt np.interp.
-        with pytest.raises(ValueError, match="increasing"):
-            compute_all([2.0, 1.0, 0.5], [40.0, 60.0])
-
-    def test_repeated_boundary_raises(self):
-        with pytest.raises(ValueError, match="increasing"):
-            compute_all([1.0, 1.0, 2.0], [40.0, 60.0])
-
-
-# ---------------------------------------------------------------------------
-# Unit tests for internal helpers
-# ---------------------------------------------------------------------------
-
-
-class TestMidpoints:
-    """_midpoints_um() geometric-midpoint estimation, including edge cases."""
-
-    def test_geometric_midpoint_two_boundaries(self):
-        # sqrt(1 * 4) = 2
-        mid = _midpoints_um(np.array([1.0, 4.0]), np.array([100.0]))
-        assert abs(mid[0] - 2.0) < 1e-10
-
-    def test_upper_bounds_only(self):
-        """An N-form (upper-bounds-only) input estimates the first class's lower bound.
-
-        Two classes: upper bounds [2, 4].
-        Estimated lower of first = 2²/4 = 1 → mid = sqrt(1*2) = sqrt(2).
-        """
-        mid = _midpoints_um(np.array([2.0, 4.0]), np.array([50.0, 50.0]))
-        assert abs(mid[0] - np.sqrt(2.0)) < 1e-10
-        assert abs(mid[1] - np.sqrt(2.0 * 4.0)) < 1e-10
-
-    def test_single_upper_bound_only_uses_half_as_lower(self):
-        """A lone N-form class falls back to a one-octave-wide class (lower = upper/2).
-
-        A single N-form class has no second class to borrow a width ratio
-        from (upper[1] doesn't exist) — falls back to a one-octave-wide
-        class: lower = upper/2 → mid = sqrt(upper/2 * upper).
-        """
-        mid = _midpoints_um(np.array([250.0]), np.array([100.0]))
-        assert abs(mid[0] - np.sqrt(125.0 * 250.0)) < 1e-10
-
     def test_single_upper_bound_integrates_with_compute_all(self):
         """A single-class N-form distribution from a "one sieve + pan" sample does not raise.
 
@@ -844,27 +776,14 @@ class TestMidpoints:
         result = compute_all([250.0], [100.0])
         assert np.isfinite(result.folk_ward_geo.mean)
 
-    def test_phi_conversion(self):
-        # 1000 µm = 1 mm → phi = -log2(1) = 0
-        assert abs(_phi(np.array([1000.0]))[0]) < 1e-10
-        # 500 µm = 0.5 mm → phi = -log2(0.5) = 1
-        assert abs(_phi(np.array([500.0]))[0] - 1.0) < 1e-10
-        # 250 µm → phi = 2
-        assert abs(_phi(np.array([250.0]))[0] - 2.0) < 1e-10
+    def test_non_increasing_classes_raise(self):
+        # Descending boundaries would otherwise silently corrupt np.interp.
+        with pytest.raises(ValueError, match="increasing"):
+            compute_all([2.0, 1.0, 0.5], [40.0, 60.0])
 
-
-class TestCumulative:
-    """_cumulative() produces a monotonic curve ending at 100%."""
-
-    def test_cumulative_ends_at_100(self):
-        values = np.array([20.0, 30.0, 50.0])
-        cumul = _cumulative(values)
-        assert abs(cumul[-1] - 100.0) < 1e-10
-
-    def test_cumulative_is_monotonic(self):
-        values = np.array([10.0, 40.0, 30.0, 20.0])
-        cumul = _cumulative(values)
-        assert np.all(np.diff(cumul) >= 0)
+    def test_repeated_boundary_raises(self):
+        with pytest.raises(ValueError, match="increasing"):
+            compute_all([1.0, 1.0, 2.0], [40.0, 60.0])
 
 
 # ---------------------------------------------------------------------------

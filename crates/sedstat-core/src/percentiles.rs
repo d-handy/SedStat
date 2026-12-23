@@ -35,6 +35,11 @@ pub struct Percentiles {
     pub p95: f64,
 }
 
+/// Grain diameter in µm converted to phi: -log2 of the diameter in mm.
+pub(crate) fn phi(d_um: f64) -> f64 {
+    -(d_um / 1000.0).log2()
+}
+
 /// Piecewise linear interpolation of `fp` over increasing `xp`, clamped to
 /// the end values outside `xp`. Where `xp` repeats a value, the last point
 /// with that value is used.
@@ -86,11 +91,8 @@ pub fn compute_percentile(
     if cumul.len() != boundaries_um.len() {
         return Err(PercentileError::LengthMismatch);
     }
-    let phi: Vec<f64> = boundaries_um
-        .iter()
-        .map(|&b| -(b / 1000.0).log2())
-        .collect();
-    let phi_val = interp(pct, cumul, &phi);
+    let phi_bounds: Vec<f64> = boundaries_um.iter().map(|&b| phi(b)).collect();
+    let phi_val = interp(pct, cumul, &phi_bounds);
     Ok(1000.0 * 2f64.powf(-phi_val))
 }
 
