@@ -2,4 +2,5 @@
 
 pub mod fractions;
 pub mod percentiles;
+pub mod statistics;
 pub mod stokes;
