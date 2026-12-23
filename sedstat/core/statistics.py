@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from sedstat import _core
 from sedstat.core.classification import ClassificationScheme, Classifier
 from sedstat.core.fractions import compute_fractions
 from sedstat.core.percentiles import compute_percentile as _interp_percentile
@@ -129,32 +130,6 @@ def _cumulative(values: np.ndarray) -> np.ndarray:
     return np.cumsum(values)
 
 
-def _interp_phi(percentile: float, cumul: np.ndarray, phi: np.ndarray) -> float:
-    """Interpolate grain size in phi at a given cumulative percentile.
-
-    cumul is monotonically increasing (0–100), so np.interp works directly.
-    phi is decreasing (high phi = fine, low phi = coarse) — the returned value
-    therefore decreases as percentile increases, which is the correct convention.
-    """
-    return float(np.interp(percentile, cumul, phi))
-
-
-def _safe_ratio(numerator: float, denominator: float) -> float:
-    """Return numerator/denominator, or NaN for a degenerate zero-width spread.
-
-    Folk & Ward skewness/kurtosis divide by inter-percentile spreads (e.g.
-    phi16 - phi84), and the moment methods divide by std**3/std**4 — both
-    zero for a near-single-class distribution, a real case for e.g.
-    calibration standards or heavily truncated exports. All operands here
-    are plain Python floats (not numpy scalars), so an unguarded division
-    by zero would raise ZeroDivisionError and abort the whole compute_all()
-    call instead of yielding the mathematically undefined (NaN) result.
-    """
-    if denominator == 0.0:
-        return float("nan")
-    return numerator / denominator
-
-
 # ---------------------------------------------------------------------------
 # Method (a): Arithmetic method of moments  [Table IIa]
 # ---------------------------------------------------------------------------
@@ -165,16 +140,13 @@ def moments_arithmetic(midpoints_um: np.ndarray, values: np.ndarray) -> MomentSt
 
     All calculations in metric (µm) units assuming a normal distribution.
     Seldom used in sedimentology but provided for completeness.
+
+    Raises:
+        ValueError: If *midpoints_um* and *values* differ in length.
     """
-    f = np.asarray(values, dtype=float)
-    m = np.asarray(midpoints_um, dtype=float)
-
-    mean = float(np.sum(f * m) / 100.0)
-    variance = float(np.sum(f * (m - mean) ** 2) / 100.0)
-    std = float(np.sqrt(variance))
-    skewness = _safe_ratio(float(np.sum(f * (m - mean) ** 3)), 100.0 * std**3)
-    kurtosis = _safe_ratio(float(np.sum(f * (m - mean) ** 4)), 100.0 * std**4)
-
+    mean, std, skewness, kurtosis = _core.moments_arithmetic(
+        np.asarray(midpoints_um, dtype=float).tolist(), np.asarray(values, dtype=float).tolist()
+    )
     return MomentStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
 
 
@@ -187,18 +159,13 @@ def moments_geometric(midpoints_um: np.ndarray, values: np.ndarray) -> MomentSta
     """Geometric method of moments (Table IIb).
 
     Based on a log-normal distribution with metric (µm) size values.
+
+    Raises:
+        ValueError: If *midpoints_um* and *values* differ in length.
     """
-    f = np.asarray(values, dtype=float)
-    m = np.asarray(midpoints_um, dtype=float)
-    ln_m = np.log(m)
-
-    mean = float(np.exp(np.sum(f * ln_m) / 100.0))
-    ln_mean = np.log(mean)
-    ln_std = float(np.sqrt(np.sum(f * (ln_m - ln_mean) ** 2) / 100.0))
-    std = float(np.exp(ln_std))
-    skewness = _safe_ratio(float(np.sum(f * (ln_m - ln_mean) ** 3)), 100.0 * ln_std**3)
-    kurtosis = _safe_ratio(float(np.sum(f * (ln_m - ln_mean) ** 4)), 100.0 * ln_std**4)
-
+    mean, std, skewness, kurtosis = _core.moments_geometric(
+        np.asarray(midpoints_um, dtype=float).tolist(), np.asarray(values, dtype=float).tolist()
+    )
     return MomentStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
 
 
@@ -211,16 +178,13 @@ def moments_logarithmic(midpoints_phi: np.ndarray, values: np.ndarray) -> Moment
     """Logarithmic method of moments (Table IIc).
 
     Based on a log-normal distribution with phi size values.
+
+    Raises:
+        ValueError: If *midpoints_phi* and *values* differ in length.
     """
-    f = np.asarray(values, dtype=float)
-    m = np.asarray(midpoints_phi, dtype=float)
-
-    mean = float(np.sum(f * m) / 100.0)
-    variance = float(np.sum(f * (m - mean) ** 2) / 100.0)
-    std = float(np.sqrt(variance))
-    skewness = _safe_ratio(float(np.sum(f * (m - mean) ** 3)), 100.0 * std**3)
-    kurtosis = _safe_ratio(float(np.sum(f * (m - mean) ** 4)), 100.0 * std**4)
-
+    mean, std, skewness, kurtosis = _core.moments_logarithmic(
+        np.asarray(midpoints_phi, dtype=float).tolist(), np.asarray(values, dtype=float).tolist()
+    )
     return MomentStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
 
 
@@ -235,28 +199,14 @@ def folk_ward_logarithmic(cumul: np.ndarray, phi: np.ndarray) -> FolkWardStats:
     phi must be the upper-class-boundary phi values sorted fine-to-coarse
     (i.e. phi decreasing as index increases).  cumul is % finer from the
     fine end, so phi5 > phi95 numerically.
+
+    Raises:
+        ValueError: If *cumul* is empty or its length differs from *phi*.
     """
-
-    def p(pct):
-        return _interp_phi(pct, cumul, phi)
-
-    phi5 = p(5)
-    phi16 = p(16)
-    phi25 = p(25)
-    phi50 = p(50)
-    phi75 = p(75)
-    phi84 = p(84)
-    phi95 = p(95)
-
-    # phi16 > phi84 (fine end has higher phi than coarse end)
-    mean = (phi16 + phi50 + phi84) / 3.0
-    std = (phi16 - phi84) / 4.0 + (phi5 - phi95) / 6.6
-    ski = _safe_ratio(phi16 + phi84 - 2.0 * phi50, 2.0 * (phi16 - phi84)) + _safe_ratio(
-        phi5 + phi95 - 2.0 * phi50, 2.0 * (phi5 - phi95)
+    mean, std, skewness, kurtosis = _core.folk_ward_logarithmic(
+        np.asarray(cumul, dtype=float).tolist(), np.asarray(phi, dtype=float).tolist()
     )
-    kg = _safe_ratio(phi5 - phi95, 2.44 * (phi25 - phi75))
-
-    return FolkWardStats(mean=mean, std=std, skewness=ski, kurtosis=kg)
+    return FolkWardStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
 
 
 # ---------------------------------------------------------------------------
@@ -281,41 +231,14 @@ def folk_ward_geometric(cumul: np.ndarray, um: np.ndarray) -> FolkWardStats:
     analytically and against a live GRADISTAT v9.1 run, which also
     interpolates in phi/log space throughout and converts to a linear size
     unit only at the very end.
+
+    Raises:
+        ValueError: If *cumul* is empty or its length differs from *um*.
     """
-    phi = -np.log2(np.asarray(um, dtype=float) / 1000.0)
-
-    def p(pct):
-        phi_val = _interp_phi(pct, cumul, phi)
-        return 1000.0 * 2.0**-phi_val
-
-    p5 = p(5)
-    p16 = p(16)
-    p25 = p(25)
-    p50 = p(50)
-    p75 = p(75)
-    p84 = p(84)
-    p95 = p(95)
-
-    ln5, ln16, ln25, ln50, ln75, ln84, ln95 = (
-        np.log(p5),
-        np.log(p16),
-        np.log(p25),
-        np.log(p50),
-        np.log(p75),
-        np.log(p84),
-        np.log(p95),
+    mean, std, skewness, kurtosis = _core.folk_ward_geometric(
+        np.asarray(cumul, dtype=float).tolist(), np.asarray(um, dtype=float).tolist()
     )
-
-    # ln84 > ln16 and ln95 > ln5 (D84 > D16 in µm, D95 > D5)
-    mean = float(np.exp((ln16 + ln50 + ln84) / 3.0))
-    std = float(np.exp((ln84 - ln16) / 4.0 + (ln95 - ln5) / 6.6))
-    ski = float(
-        _safe_ratio(ln16 + ln84 - 2.0 * ln50, 2.0 * (ln84 - ln16))
-        + _safe_ratio(ln5 + ln95 - 2.0 * ln50, 2.0 * (ln95 - ln5))
-    )
-    kg = float(_safe_ratio(ln95 - ln5, 2.44 * (ln75 - ln25)))
-
-    return FolkWardStats(mean=mean, std=std, skewness=ski, kurtosis=kg)
+    return FolkWardStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
 
 
 # ---------------------------------------------------------------------------

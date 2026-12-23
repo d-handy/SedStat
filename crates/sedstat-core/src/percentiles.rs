@@ -38,7 +38,7 @@ pub struct Percentiles {
 /// Piecewise linear interpolation of `fp` over increasing `xp`, clamped to
 /// the end values outside `xp`. Where `xp` repeats a value, the last point
 /// with that value is used.
-fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
+pub(crate) fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
     let n = xp.len();
     if n == 1 {
         return fp[0];

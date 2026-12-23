@@ -5,10 +5,19 @@ mod _core {
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use sedstat_core::fractions::{self, SiltSandBoundary};
+    use sedstat_core::statistics::{self, FolkWardStats, MomentStats};
     use sedstat_core::{percentiles, stokes};
 
     fn value_error(e: impl std::fmt::Display) -> PyErr {
         PyValueError::new_err(e.to_string())
+    }
+
+    fn moment_list(m: MomentStats) -> [f64; 4] {
+        [m.mean, m.std, m.skewness, m.kurtosis]
+    }
+
+    fn folk_ward_list(s: FolkWardStats) -> [f64; 4] {
+        [s.mean, s.std, s.skewness, s.kurtosis]
     }
 
     #[pyfunction]
@@ -83,5 +92,41 @@ mod _core {
             f.coarse_sand,
             f.gravel,
         ])
+    }
+
+    /// Returns mean, std, skewness, kurtosis, as do the four functions below.
+    #[pyfunction]
+    fn moments_arithmetic(midpoints_um: Vec<f64>, values: Vec<f64>) -> PyResult<[f64; 4]> {
+        statistics::moments_arithmetic(&midpoints_um, &values)
+            .map(moment_list)
+            .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn moments_geometric(midpoints_um: Vec<f64>, values: Vec<f64>) -> PyResult<[f64; 4]> {
+        statistics::moments_geometric(&midpoints_um, &values)
+            .map(moment_list)
+            .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn moments_logarithmic(midpoints_phi: Vec<f64>, values: Vec<f64>) -> PyResult<[f64; 4]> {
+        statistics::moments_logarithmic(&midpoints_phi, &values)
+            .map(moment_list)
+            .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn folk_ward_logarithmic(cumul: Vec<f64>, phi: Vec<f64>) -> PyResult<[f64; 4]> {
+        statistics::folk_ward_logarithmic(&cumul, &phi)
+            .map(folk_ward_list)
+            .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn folk_ward_geometric(cumul: Vec<f64>, um: Vec<f64>) -> PyResult<[f64; 4]> {
+        statistics::folk_ward_geometric(&cumul, &um)
+            .map(folk_ward_list)
+            .map_err(value_error)
     }
 }
