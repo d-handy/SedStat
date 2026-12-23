@@ -1,18 +1,37 @@
-//! The five grain size statistics methods of Blott & Pye (2001), Table II.
+//! Grain size statistics with the five methods of Blott & Pye (2001), Table II.
 //!
-//! Every function expects values already normalised to sum to 100.
+//! [`compute_all`] and [`compute_percentile`] validate and normalise a
+//! distribution; the method functions expect values already normalised to
+//! sum to 100.
 
 use std::fmt;
 
-use crate::percentiles::interp;
+use crate::percentiles::{self, PercentileError, Percentiles, interp, phi};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+// Instrument exports rarely sum to exactly 100 % (vendor rounding, a partly
+// obscured run). A total outside this band usually means a unit mismatch or
+// a corrupt export, so it is rejected rather than rescaled.
+const TOTAL_TOLERANCE_PCT: f64 = 10.0;
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum StatisticsError {
     LengthMismatch {
         first: &'static str,
         second: &'static str,
     },
     CumulEmpty,
+    EmptyValues,
+    NegativeValues,
+    ZeroSum,
+    TotalOutOfRange {
+        total: f64,
+    },
+    ClassesLength {
+        classes: usize,
+        values: usize,
+    },
+    NotIncreasing,
+    NotPositive,
 }
 
 impl fmt::Display for StatisticsError {
@@ -22,11 +41,56 @@ impl fmt::Display for StatisticsError {
                 write!(f, "{first} and {second} must have the same length.")
             }
             Self::CumulEmpty => write!(f, "cumul is empty."),
+            Self::EmptyValues => write!(f, "values must not be empty."),
+            Self::NegativeValues => write!(f, "values must not contain negative numbers."),
+            Self::ZeroSum => write!(f, "values sum to zero."),
+            Self::TotalOutOfRange { total } => {
+                // The message has always spelled NaN as "nan".
+                let total = if total.is_nan() {
+                    "nan".to_string()
+                } else {
+                    format!("{total:.2}")
+                };
+                write!(
+                    f,
+                    "values sum to {total}; expected 100 ± {TOTAL_TOLERANCE_PCT:.0}. \
+                     Normalize your data before passing it to compute_all()."
+                )
+            }
+            Self::ClassesLength { classes, values } => write!(
+                f,
+                "classes_um length ({classes}) must equal len(values) ({values}) \
+                 or len(values)+1 ({}).",
+                values + 1
+            ),
+            Self::NotIncreasing => write!(
+                f,
+                "classes_um must be strictly increasing (ascending class boundaries); \
+                 found a non-increasing step."
+            ),
+            Self::NotPositive => write!(
+                f,
+                "classes_um must be strictly positive; grain size in µm cannot be \
+                 zero or negative. Use a small positive lower bound (e.g. 0.01) \
+                 instead of 0 for an open-ended finest class."
+            ),
         }
     }
 }
 
 impl std::error::Error for StatisticsError {}
+
+impl From<PercentileError> for StatisticsError {
+    fn from(e: PercentileError) -> Self {
+        match e {
+            PercentileError::Empty => Self::CumulEmpty,
+            PercentileError::LengthMismatch => Self::LengthMismatch {
+                first: "cumul",
+                second: "boundaries_um",
+            },
+        }
+    }
+}
 
 /// Result of one of the three moment methods.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -190,15 +254,165 @@ pub fn folk_ward_logarithmic(cumul: &[f64], phi: &[f64]) -> Result<FolkWardStats
 /// and converted to µm before taking logs. The skewness sign is reversed
 /// relative to the phi method: positive means a coarse tail.
 pub fn folk_ward_geometric(cumul: &[f64], um: &[f64]) -> Result<FolkWardStats, StatisticsError> {
-    let phi: Vec<f64> = um.iter().map(|&d| -(d / 1000.0).log2()).collect();
+    let phi_curve: Vec<f64> = um.iter().map(|&d| phi(d)).collect();
     let [l5, l16, l25, l50, l75, l84, l95] =
-        folk_ward_phi(cumul, &phi, "um")?.map(|p| (1000.0 * 2f64.powf(-p)).ln());
+        folk_ward_phi(cumul, &phi_curve, "um")?.map(|p| (1000.0 * 2f64.powf(-p)).ln());
     Ok(FolkWardStats {
         mean: ((l16 + l50 + l84) / 3.0).exp(),
         std: ((l84 - l16) / 4.0 + (l95 - l5) / 6.6).exp(),
         skewness: safe_ratio(l16 + l84 - 2.0 * l50, 2.0 * (l84 - l16))
             + safe_ratio(l5 + l95 - 2.0 * l50, 2.0 * (l95 - l5)),
         kurtosis: safe_ratio(l95 - l5, 2.44 * (l75 - l25)),
+    })
+}
+
+/// All five methods and the percentiles of one distribution.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Statistics {
+    /// The input values normalised to sum to 100.
+    pub values: Vec<f64>,
+    pub arithmetic: MomentStats,
+    pub geometric: MomentStats,
+    pub logarithmic: MomentStats,
+    pub folk_ward_log: FolkWardStats,
+    pub folk_ward_geo: FolkWardStats,
+    pub percentiles: Percentiles,
+}
+
+fn validate(classes_um: &[f64], values: &[f64]) -> Result<(), StatisticsError> {
+    if values.is_empty() {
+        return Err(StatisticsError::EmptyValues);
+    }
+    if values.iter().any(|&v| v < 0.0) {
+        return Err(StatisticsError::NegativeValues);
+    }
+    let total: f64 = values.iter().sum();
+    if total == 0.0 {
+        return Err(StatisticsError::ZeroSum);
+    }
+    let band = (100.0 - TOTAL_TOLERANCE_PCT)..=(100.0 + TOTAL_TOLERANCE_PCT);
+    if !band.contains(&total) {
+        return Err(StatisticsError::TotalOutOfRange { total });
+    }
+    let n = values.len();
+    if classes_um.len() != n && classes_um.len() != n + 1 {
+        return Err(StatisticsError::ClassesLength {
+            classes: classes_um.len(),
+            values: n,
+        });
+    }
+    // Checked on the difference, so a NaN boundary or an inf - inf step
+    // passes; see #38.
+    if classes_um.windows(2).any(|w| w[1] - w[0] <= 0.0) {
+        return Err(StatisticsError::NotIncreasing);
+    }
+    // The geometric and logarithmic methods take logs of the boundaries; a
+    // literal 0 for an open-ended finest class would give -inf or NaN.
+    if classes_um.iter().any(|&c| c <= 0.0) {
+        return Err(StatisticsError::NotPositive);
+    }
+    Ok(())
+}
+
+/// Validated `values` scaled to sum to exactly 100.
+fn normalised(classes_um: &[f64], values: &[f64]) -> Result<Vec<f64>, StatisticsError> {
+    validate(classes_um, values)?;
+    let total: f64 = values.iter().sum();
+    Ok(values.iter().map(|&v| v / total * 100.0).collect())
+}
+
+/// Lower and upper boundary in µm of each of the `n` classes.
+///
+/// `classes_um` holds either `n + 1` boundaries or `n` upper bounds. With
+/// upper bounds only, the first class is assumed to have the width ratio of
+/// the second; a single class is taken as one phi unit wide (lower bound
+/// half the upper), as for one sieve plus the pan.
+fn class_bounds_um(classes_um: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+    if classes_um.len() == n + 1 {
+        return (classes_um[..n].to_vec(), classes_um[1..].to_vec());
+    }
+    let upper = classes_um.to_vec();
+    let first_lower = if upper.len() < 2 {
+        upper[0] / 2.0
+    } else {
+        upper[0] * upper[0] / upper[1]
+    };
+    let mut lower = Vec::with_capacity(n);
+    lower.push(first_lower);
+    lower.extend_from_slice(&upper[..n - 1]);
+    (lower, upper)
+}
+
+/// Running sum of `values`.
+fn cumulative(values: &[f64]) -> Vec<f64> {
+    values
+        .iter()
+        .scan(0.0, |acc, &v| {
+            *acc += v;
+            Some(*acc)
+        })
+        .collect()
+}
+
+/// Cumulative curve and matching boundaries in µm, starting at 0 % on the
+/// lower bound of the first class.
+///
+/// Without that first point, interpolation clamps every percentile at or
+/// below the first class's share to its upper bound instead of
+/// interpolating inside the class.
+fn anchored_curve(lower: &[f64], upper: &[f64], values: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let mut cumul = vec![0.0];
+    cumul.extend(cumulative(values));
+    let mut um = vec![lower[0]];
+    um.extend_from_slice(upper);
+    (cumul, um)
+}
+
+/// Grain diameter in µm at percentile `pct` (0–100) of a distribution.
+///
+/// Takes the same `classes_um` and `values` as [`compute_all`], validates and
+/// normalises them, and is not limited to the fixed P5–P95 set.
+pub fn compute_percentile(
+    classes_um: &[f64],
+    values: &[f64],
+    pct: f64,
+) -> Result<f64, StatisticsError> {
+    let values = normalised(classes_um, values)?;
+    let (lower, upper) = class_bounds_um(classes_um, values.len());
+    let (cumul, um) = anchored_curve(&lower, &upper, &values);
+    Ok(percentiles::compute_percentile(&cumul, &um, pct)?)
+}
+
+/// All five methods and the percentiles of a distribution.
+///
+/// `classes_um` holds `n + 1` increasing class boundaries or `n` upper
+/// bounds in µm; `values` holds `n` percentages summing to 100 ± 10.
+pub fn compute_all(classes_um: &[f64], values: &[f64]) -> Result<Statistics, StatisticsError> {
+    let values = normalised(classes_um, values)?;
+    let (lower, upper) = class_bounds_um(classes_um, values.len());
+    let mid_um: Vec<f64> = lower
+        .iter()
+        .zip(&upper)
+        .map(|(&l, &u)| (l * u).sqrt())
+        .collect();
+    // The arithmetic method needs arithmetic midpoints; using the geometric
+    // ones is a 1.5 % error against GRADISTAT v9.1.
+    let mid_um_arith: Vec<f64> = lower
+        .iter()
+        .zip(&upper)
+        .map(|(&l, &u)| (l + u) / 2.0)
+        .collect();
+    let mid_phi: Vec<f64> = mid_um.iter().map(|&m| phi(m)).collect();
+    let (cumul, um) = anchored_curve(&lower, &upper, &values);
+    let phi_curve: Vec<f64> = um.iter().map(|&d| phi(d)).collect();
+    Ok(Statistics {
+        arithmetic: moments_arithmetic(&mid_um_arith, &values)?,
+        geometric: moments_geometric(&mid_um, &values)?,
+        logarithmic: moments_logarithmic(&mid_phi, &values)?,
+        folk_ward_log: folk_ward_logarithmic(&cumul, &phi_curve)?,
+        folk_ward_geo: folk_ward_geometric(&cumul, &um)?,
+        percentiles: percentiles::compute_percentiles(&cumul, &um)?,
+        values,
     })
 }
 
@@ -330,6 +544,142 @@ mod tests {
                 first: "cumul",
                 second: "um",
             })
+        );
+    }
+
+    fn midpoints_um(classes_um: &[f64], n: usize) -> Vec<f64> {
+        let (lower, upper) = class_bounds_um(classes_um, n);
+        lower
+            .iter()
+            .zip(&upper)
+            .map(|(l, u)| (l * u).sqrt())
+            .collect()
+    }
+
+    #[test]
+    fn geometric_midpoint_of_two_boundaries() {
+        assert!((midpoints_um(&[1.0, 4.0], 1)[0] - 2.0).abs() < 1e-10);
+    }
+
+    #[test]
+    fn upper_bounds_only_borrow_the_second_class_ratio() {
+        // Upper bounds [2, 4]: first lower bound 2²/4 = 1.
+        let mid = midpoints_um(&[2.0, 4.0], 2);
+        assert!((mid[0] - 2f64.sqrt()).abs() < 1e-10, "{mid:?}");
+        assert!((mid[1] - 8f64.sqrt()).abs() < 1e-10, "{mid:?}");
+    }
+
+    #[test]
+    fn single_upper_bound_uses_half_as_lower() {
+        let mid = midpoints_um(&[250.0], 1);
+        assert!(
+            (mid[0] - (125.0f64 * 250.0).sqrt()).abs() < 1e-10,
+            "{mid:?}"
+        );
+        let s = compute_all(&[250.0], &[100.0]).unwrap();
+        assert!(s.folk_ward_geo.mean.is_finite(), "{s:?}");
+    }
+
+    #[test]
+    fn phi_conversion() {
+        for (um, expected) in [(1000.0, 0.0), (500.0, 1.0), (250.0, 2.0)] {
+            assert!((phi(um) - expected).abs() < 1e-10, "{um}");
+        }
+    }
+
+    #[test]
+    fn cumulative_ends_at_100_and_never_falls() {
+        assert!((cumulative(&[20.0, 30.0, 50.0])[2] - 100.0).abs() < 1e-10);
+        let c = cumulative(&[10.0, 40.0, 30.0, 20.0]);
+        assert!(c.windows(2).all(|w| w[1] >= w[0]), "{c:?}");
+    }
+
+    #[test]
+    fn compute_percentile_uses_the_anchored_curve() {
+        let classes = [63.0, 125.0, 250.0, 500.0, 1000.0];
+        let values = [15.0, 25.0, 30.0, 20.0, 10.0];
+        let (lower, upper) = class_bounds_um(&classes, values.len());
+        let (cumul, um) = anchored_curve(&lower, &upper, &values);
+        assert_eq!(
+            compute_percentile(&classes, &values, 42.0).unwrap(),
+            percentiles::compute_percentile(&cumul, &um, 42.0).unwrap()
+        );
+    }
+
+    #[test]
+    fn compute_all_normalises_to_100() {
+        let s = compute_all(&[0.5, 1.0, 2.0], &[39.0, 60.0]).unwrap();
+        let total: f64 = s.values.iter().sum();
+        assert!((total - 100.0).abs() < 1e-12, "{:?}", s.values);
+        assert_eq!(
+            s.percentiles,
+            compute_all(&[0.5, 1.0, 2.0], &s.values)
+                .unwrap()
+                .percentiles
+        );
+    }
+
+    #[test]
+    fn validation_rejects_malformed_input() {
+        use StatisticsError::*;
+        let cases: [(&[f64], &[f64], StatisticsError); 8] = [
+            (&[1.0, 2.0], &[], EmptyValues),
+            (&[1.0, 2.0], &[0.0], ZeroSum),
+            (&[1.0, 2.0, 3.0], &[50.0, -10.0, 60.0], NegativeValues),
+            (&[1.0, 2.0], &[1.0], TotalOutOfRange { total: 1.0 }),
+            (
+                &[1.0, 2.0, 3.0, 4.0],
+                &[50.0, 50.0],
+                ClassesLength {
+                    classes: 4,
+                    values: 2,
+                },
+            ),
+            (&[0.0, 2.0, 6.3], &[40.0, 60.0], NotPositive),
+            (&[2.0, 1.0, 0.5], &[40.0, 60.0], NotIncreasing),
+            (&[1.0, 1.0, 2.0], &[40.0, 60.0], NotIncreasing),
+        ];
+        for (classes, values, err) in cases {
+            assert_eq!(
+                compute_all(classes, values),
+                Err(err.clone()),
+                "{classes:?}"
+            );
+            assert_eq!(compute_percentile(classes, values, 50.0), Err(err));
+        }
+        assert!(compute_all(&[1.0, 2.0], &[40.0, 60.0]).is_ok());
+    }
+
+    #[test]
+    fn nan_boundary_passes_validation() {
+        let s = compute_all(
+            &[63.0, 125.0, f64::NAN, 500.0, 1000.0],
+            &[10.0, 25.0, 35.0, 20.0, 10.0],
+        )
+        .unwrap();
+        assert!(
+            s.arithmetic.mean.is_nan() && s.percentiles.p50.is_nan(),
+            "{s:?}"
+        );
+    }
+
+    #[test]
+    fn validation_messages() {
+        let msg = |e: StatisticsError| e.to_string();
+        assert_eq!(
+            msg(StatisticsError::TotalOutOfRange { total: 1.0 }),
+            "values sum to 1.00; expected 100 ± 10. Normalize your data before passing it to compute_all()."
+        );
+        assert_eq!(
+            msg(StatisticsError::TotalOutOfRange { total: f64::NAN }),
+            "values sum to nan; expected 100 ± 10. Normalize your data before passing it to compute_all()."
+        );
+        assert_eq!(
+            msg(StatisticsError::ClassesLength {
+                classes: 4,
+                values: 2
+            }),
+            "classes_um length (4) must equal len(values) (2) or len(values)+1 (3)."
         );
     }
 }

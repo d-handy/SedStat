@@ -129,4 +129,35 @@ mod _core {
             .map(folk_ward_list)
             .map_err(value_error)
     }
+
+    #[pyfunction]
+    fn compute_percentile_from_distribution(
+        classes_um: Vec<f64>,
+        values: Vec<f64>,
+        pct: f64,
+    ) -> PyResult<f64> {
+        statistics::compute_percentile(&classes_um, &values, pct).map_err(value_error)
+    }
+
+    /// The normalised values; the arithmetic, geometric and logarithmic
+    /// moments and Folk & Ward log and geo, each as mean, std, skewness,
+    /// kurtosis; and P5 to P95 as in `compute_percentiles`.
+    type AllStatistics = (Vec<f64>, [[f64; 4]; 5], [f64; 9]);
+
+    #[pyfunction]
+    fn compute_all(classes_um: Vec<f64>, values: Vec<f64>) -> PyResult<AllStatistics> {
+        let s = statistics::compute_all(&classes_um, &values).map_err(value_error)?;
+        let p = s.percentiles;
+        Ok((
+            s.values,
+            [
+                moment_list(s.arithmetic),
+                moment_list(s.geometric),
+                moment_list(s.logarithmic),
+                folk_ward_list(s.folk_ward_log),
+                folk_ward_list(s.folk_ward_geo),
+            ],
+            [p.p5, p.p10, p.p16, p.p25, p.p50, p.p75, p.p84, p.p90, p.p95],
+        ))
+    }
 }

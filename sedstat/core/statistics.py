@@ -13,122 +13,12 @@ import numpy as np
 from sedstat import _core
 from sedstat.core.classification import ClassificationScheme, Classifier
 from sedstat.core.fractions import compute_fractions
-from sedstat.core.percentiles import compute_percentile as _interp_percentile
-from sedstat.core.percentiles import compute_percentiles
 from sedstat.core.results import (
     FolkWardStats,
     GrainSizeResult,
     MomentStats,
+    Percentiles,
 )
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
-
-# Real instrument exports rarely sum to exactly 100% (vendor-software
-# rounding, a partially-obscured run, etc.). A total outside this band
-# usually indicates a unit mismatch or a corrupted export rather than
-# ordinary rounding noise, so compute_all() rejects it rather than silently
-# rescaling something that isn't actually a percentage distribution.
-_TOTAL_TOLERANCE_PCT = 10.0
-
-
-def _validate(classes_um: np.ndarray, values: np.ndarray) -> None:
-    if len(values) == 0:
-        raise ValueError("values must not be empty.")
-    if np.any(np.array(values) < 0):
-        raise ValueError("values must not contain negative numbers.")
-    total = float(np.sum(values))
-    if total == 0:
-        raise ValueError("values sum to zero.")
-    lo, hi = 100.0 - _TOTAL_TOLERANCE_PCT, 100.0 + _TOTAL_TOLERANCE_PCT
-    if not (lo <= total <= hi):
-        raise ValueError(
-            f"values sum to {total:.2f}; expected 100 ± {_TOTAL_TOLERANCE_PCT:.0f}. "
-            "Normalize your data before passing it to compute_all()."
-        )
-    if len(classes_um) not in (len(values), len(values) + 1):
-        raise ValueError(
-            f"classes_um length ({len(classes_um)}) must equal len(values) "
-            f"({len(values)}) or len(values)+1 ({len(values) + 1})."
-        )
-    if np.any(np.diff(np.asarray(classes_um, dtype=float)) <= 0):
-        raise ValueError(
-            "classes_um must be strictly increasing (ascending class boundaries); "
-            "found a non-increasing step."
-        )
-    if np.any(np.asarray(classes_um, dtype=float) <= 0):
-        # Geometric/logarithmic moments take log()/log2() of these boundaries
-        # (directly, or via sqrt(lower*upper) midpoints). A zero or negative
-        # boundary — e.g. a "0-2 µm" first class written with a literal 0 —
-        # silently yields -inf/nan there instead of raising, so reject it here.
-        raise ValueError(
-            "classes_um must be strictly positive; grain size in µm cannot be "
-            "zero or negative. Use a small positive lower bound (e.g. 0.01) "
-            "instead of 0 for an open-ended finest class."
-        )
-
-
-def _class_bounds_um(classes_um: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Return (lower, upper) boundary arrays in µm for each class.
-
-    If classes_um has N+1 entries (boundaries), lower/upper are read off
-    directly. If classes_um has N entries (upper bounds only), the lower
-    bound of the first class is estimated as classes_um[0]² / classes_um[1]
-    — i.e. the first class is assumed to have the same width ratio as the
-    second. With only a single class (N=1) there is no second class to
-    borrow a ratio from, so the lower bound is instead estimated as half
-    the upper bound (a one-octave/one-phi-unit-wide class, matching this
-    package's power-of-two Wentworth convention) — a cruder approximation,
-    but this single-class case only arises from deliberately coarse
-    degenerate inputs (e.g. one sieve mesh plus a pan fraction).
-    """
-    n = len(values)
-    if len(classes_um) == n + 1:
-        lower = np.array(classes_um[:-1], dtype=float)
-        upper = np.array(classes_um[1:], dtype=float)
-    else:
-        # Only upper bounds provided — estimate lower bound of first class
-        upper = np.array(classes_um, dtype=float)
-        first_lower = upper[0] / 2.0 if len(upper) < 2 else upper[0] ** 2 / upper[1]
-        lower = np.concatenate([[first_lower], upper[:-1]])
-    return lower, upper
-
-
-def _midpoints_um(classes_um: np.ndarray, values: np.ndarray) -> np.ndarray:
-    """Geometric midpoints between consecutive class boundaries (µm).
-
-    sqrt(lower * upper) for each class — used by moments_geometric() and
-    (via _phi()) moments_logarithmic(). See _class_bounds_um() for how the
-    lower/upper boundaries themselves are determined.
-    """
-    lower, upper = _class_bounds_um(classes_um, values)
-    return np.sqrt(lower * upper)
-
-
-def _arithmetic_midpoints_um(classes_um: np.ndarray, values: np.ndarray) -> np.ndarray:
-    """Arithmetic (linear) midpoints between consecutive class boundaries (µm).
-
-    (lower + upper) / 2 — used by moments_arithmetic() (Table IIa) only.
-    Not the same as _midpoints_um()'s geometric mean: GRADISTAT's
-    reference implementation keeps these two conventions deliberately
-    separate (classical Folk & Ward Table II distinction), and swapping
-    the geometric mean in here is a confirmed ~1.5% numerical error
-    against a GRADISTAT v9.1 cross-check.
-    """
-    lower, upper = _class_bounds_um(classes_um, values)
-    return (lower + upper) / 2.0
-
-
-def _phi(um: np.ndarray) -> np.ndarray:
-    """Convert µm to phi: φ = -log2(d_mm) = -log2(d_µm / 1000)."""
-    return -np.log2(np.asarray(um, dtype=float) / 1000.0)
-
-
-def _cumulative(values: np.ndarray) -> np.ndarray:
-    """Cumulative sum; values must already be normalised to sum ~100."""
-    return np.cumsum(values)
-
 
 # ---------------------------------------------------------------------------
 # Method (a): Arithmetic method of moments  [Table IIa]
@@ -246,36 +136,6 @@ def folk_ward_geometric(cumul: np.ndarray, um: np.ndarray) -> FolkWardStats:
 # ---------------------------------------------------------------------------
 
 
-def _anchored_cumul_um(
-    classes_arr: np.ndarray, values_arr: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:
-    """Return (cumul_anchored, um_anchored), the (0%, first-class-lower-bound) anchored arrays.
-
-    folk_ward_geometric/compute_percentiles/compute_percentile interpolate
-    against these. Shared by compute_all and compute_percentile so this
-    anchoring convention can't drift between them.
-
-    Anchoring with an explicit (0%, first class's own lower bound) leading
-    point matters because without it, np.interp *clamps* rather than
-    interpolates for any percentile at or below the first class's own
-    cumulative weight (e.g. a coarse first class holding 15% of the sample
-    makes every P-value ≤15 silently equal that class's upper bound instead
-    of the correct interior value) — a real, independently verifiable bug
-    (confirmed analytically and cross-checked against a live GRADISTAT v9.1
-    run), not merely a convention choice.
-
-    Args:
-        classes_arr: Already-validated class boundaries/upper bounds in µm.
-        values_arr: Already-validated, already-normalized-to-100 values.
-    """
-    cumul = _cumulative(values_arr)
-    upper_um = classes_arr[1:] if len(classes_arr) == len(values_arr) + 1 else classes_arr
-    lower_bounds, _ = _class_bounds_um(classes_arr, values_arr)
-    cumul_anchored = np.concatenate([[0.0], cumul])
-    um_anchored = np.concatenate([[lower_bounds[0]], upper_um])
-    return cumul_anchored, um_anchored
-
-
 def compute_percentile(
     classes_um: list[float] | np.ndarray, values: list[float] | np.ndarray, pct: float
 ) -> float:
@@ -297,20 +157,22 @@ def compute_percentile(
     Returns:
         The interpolated grain diameter in µm.
 
+    Raises:
+        ValueError: If *values* is empty, has negative entries or sums to
+            zero or outside 100 ± 10, or if *classes_um* has neither N nor
+            N+1 entries or is not strictly increasing and positive.
+
     Example:
         >>> classes_um = [63.0, 125.0, 250.0, 500.0, 1000.0]
         >>> values = [10.0, 25.0, 35.0, 20.0, 10.0]
         >>> round(compute_percentile(classes_um, values, 99.0), 1)
         933.0
     """
-    classes_arr: np.ndarray = np.asarray(classes_um, dtype=float)
-    values_arr: np.ndarray = np.asarray(values, dtype=float)
-
-    _validate(classes_arr, values_arr)
-    values_arr = values_arr / values_arr.sum() * 100.0
-
-    cumul_anchored, um_anchored = _anchored_cumul_um(classes_arr, values_arr)
-    return _interp_percentile(cumul_anchored, um_anchored, pct)
+    return _core.compute_percentile_from_distribution(
+        np.asarray(classes_um, dtype=float).tolist(),
+        np.asarray(values, dtype=float).tolist(),
+        pct,
+    )
 
 
 def compute_all(
@@ -334,6 +196,11 @@ def compute_all(
         GrainSizeResult: Dataclass with results for all five methods,
         percentiles, fractions, and textural descriptions.
 
+    Raises:
+        ValueError: If *values* is empty, has negative entries or sums to
+            zero or outside 100 ± 10, or if *classes_um* has neither N nor
+            N+1 entries or is not strictly increasing and positive.
+
     Example:
         >>> classes_um = [63.0, 125.0, 250.0, 500.0, 1000.0]
         >>> values = [10.0, 25.0, 35.0, 20.0, 10.0]
@@ -342,34 +209,13 @@ def compute_all(
         168.2
     """
     classes_arr: np.ndarray = np.asarray(classes_um, dtype=float)
-    values_arr: np.ndarray = np.asarray(values, dtype=float)
-
-    _validate(classes_arr, values_arr)
-
-    # Normalize to exactly 100 so all interpolations are well-defined
-    values_arr = values_arr / values_arr.sum() * 100.0
-
-    mid_um = _midpoints_um(classes_arr, values_arr)
-    mid_um_arith = _arithmetic_midpoints_um(classes_arr, values_arr)
-    mid_phi = _phi(mid_um)
-
-    # See _anchored_cumul_um's own docstring for why an explicit (0%,
-    # first-class-lower-bound) anchor point is needed.
-    cumul_anchored, um_anchored = _anchored_cumul_um(classes_arr, values_arr)
-    phi_anchored = _phi(um_anchored)
-
-    # --- Five methods ---
-    # NOTE: moments_arithmetic() takes the *arithmetic* midpoint (mid_um_arith),
-    # not the geometric one (mid_um) that moments_geometric()/moments_logarithmic()
-    # use — see _arithmetic_midpoints_um()'s docstring for why these must differ.
-    arith = moments_arithmetic(mid_um_arith, values_arr)
-    geo = moments_geometric(mid_um, values_arr)
-    log_ = moments_logarithmic(mid_phi, values_arr)
-    fw_log = folk_ward_logarithmic(cumul_anchored, phi_anchored)
-    fw_geo = folk_ward_geometric(cumul_anchored, um_anchored)
-
-    # --- Percentiles (µm, from cumulative curve on upper class boundaries) ---
-    pct = compute_percentiles(cumul_anchored, um_anchored)
+    normalized, methods, pct_values = _core.compute_all(
+        classes_arr.tolist(), np.asarray(values, dtype=float).tolist()
+    )
+    values_arr: np.ndarray = np.asarray(normalized)
+    arith, geo, log_ = (MomentStats(*m) for m in methods[:3])
+    fw_log, fw_geo = (FolkWardStats(*m) for m in methods[3:])
+    pct = Percentiles(*pct_values)
 
     # --- Fractions ---
     # Use class upper bounds for fraction assignment (matches GRADISTAT)
