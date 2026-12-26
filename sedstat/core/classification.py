@@ -4,7 +4,8 @@ kurtosis, and Wentworth grade names.
 Four classification schemes are provided — see ``ClassificationScheme`` for
 what each one controls. Use ``Classifier(scheme)`` for a single object with
 all classification methods for that scheme; the standalone ``classify_*``
-functions below remain for backward compatibility.
+functions below remain for backward compatibility. Every function returns
+``None`` for a NaN statistic, which has no class.
 """
 
 from __future__ import annotations
@@ -36,7 +37,11 @@ class ClassificationScheme(Enum):
 # ---------------------------------------------------------------------------
 
 
-def _pick(thresholds: list[tuple[float, str]], value: float) -> str:
+def _pick(thresholds: list[tuple[float, str]], value: float) -> str | None:
+    # NaN fails every comparison and would fall through to the last class;
+    # an undefined statistic gets no class. Same in the helpers below.
+    if math.isnan(value):
+        return None
     for upper, name in thresholds:
         if value < upper:
             return name
@@ -111,7 +116,9 @@ _SKEWNESS_FW_PHI = [
 ]
 
 
-def _sk_fw_phi(sk: float) -> str:
+def _sk_fw_phi(sk: float) -> str | None:
+    if math.isnan(sk):
+        return None
     if sk > 0.30:
         return "Very Fine Skewed"
     if sk > 0.10:
@@ -123,7 +130,9 @@ def _sk_fw_phi(sk: float) -> str:
     return "Very Coarse Skewed"
 
 
-def _sk_fw_geo(sk: float) -> str:
+def _sk_fw_geo(sk: float) -> str | None:
+    if math.isnan(sk):
+        return None
     if sk < -0.30:
         return "Very Fine Skewed"
     if sk < -0.10:
@@ -135,7 +144,9 @@ def _sk_fw_geo(sk: float) -> str:
     return "Very Coarse Skewed"
 
 
-def _sk_moments_log(sk: float) -> str:
+def _sk_moments_log(sk: float) -> str | None:
+    if math.isnan(sk):
+        return None
     if sk > 1.30:
         return "Very Fine Skewed"
     if sk > 0.43:
@@ -147,7 +158,9 @@ def _sk_moments_log(sk: float) -> str:
     return "Very Coarse Skewed"
 
 
-def _sk_moments_geo(sk: float) -> str:
+def _sk_moments_geo(sk: float) -> str | None:
+    if math.isnan(sk):
+        return None
     if sk <= -1.30:
         return "Very Fine Skewed"
     if sk <= -0.43:
@@ -159,7 +172,9 @@ def _sk_moments_geo(sk: float) -> str:
     return "Very Coarse Skewed"
 
 
-def _kurtosis_fw(kg: float) -> str:
+def _kurtosis_fw(kg: float) -> str | None:
+    if math.isnan(kg):
+        return None
     if kg < 0.67:
         return "Very Platykurtic"
     if kg < 0.90:
@@ -173,7 +188,9 @@ def _kurtosis_fw(kg: float) -> str:
     return "Extremely Leptokurtic"
 
 
-def _kurtosis_moments_log(k: float) -> str:
+def _kurtosis_moments_log(k: float) -> str | None:
+    if math.isnan(k):
+        return None
     if k < 1.70:
         return "Very Platykurtic"
     if k < 2.55:
@@ -185,7 +202,7 @@ def _kurtosis_moments_log(k: float) -> str:
     return "Very Leptokurtic"
 
 
-def _kurtosis_moments_geo(k: float) -> str:
+def _kurtosis_moments_geo(k: float) -> str | None:
     return _kurtosis_moments_log(k)
 
 
@@ -305,65 +322,65 @@ class Classifier:
 
     # ── Wentworth mean class ───────────────────────────────────────────
 
-    def mean_wentworth_phi(self, mean_phi: float) -> str:
+    def mean_wentworth_phi(self, mean_phi: float) -> str | None:
         """Wentworth (or ISO 14688) grade name for a mean grain size in phi units."""
         return classify_mean_wentworth_phi(mean_phi, self.scheme)
 
-    def mean_wentworth_um(self, mean_um: float) -> str:
+    def mean_wentworth_um(self, mean_um: float) -> str | None:
         """Wentworth (or ISO 14688) grade name for a mean grain size in µm."""
         return classify_mean_wentworth_um(mean_um, self.scheme)
 
     # ── Sorting ───────────────────────────────────────────────────────
 
-    def sorting_fw_log(self, std: float) -> str:
+    def sorting_fw_log(self, std: float) -> str | None:
         """Sorting class name for a Folk & Ward logarithmic (phi) standard deviation."""
         return _pick(self._phi, std)
 
-    def sorting_fw_geo(self, std: float) -> str:
+    def sorting_fw_geo(self, std: float) -> str | None:
         """Sorting class name for a Folk & Ward geometric standard deviation."""
         return _pick(self._geo, std)
 
-    def sorting_moments_log(self, std: float) -> str:
+    def sorting_moments_log(self, std: float) -> str | None:
         """Sorting class name for a logarithmic-moments standard deviation."""
         return _pick(self._phi, std)
 
-    def sorting_moments_geo(self, std: float) -> str:
+    def sorting_moments_geo(self, std: float) -> str | None:
         """Sorting class name for a geometric-moments standard deviation."""
         return _pick(self._geo, std)
 
     # ── Skewness ──────────────────────────────────────────────────────
 
-    def skewness_fw_log(self, sk: float) -> str:
+    def skewness_fw_log(self, sk: float) -> str | None:
         """Skewness class name for a Folk & Ward logarithmic (phi) skewness value."""
         return _sk_fw_phi(sk)
 
-    def skewness_fw_geo(self, sk: float) -> str:
+    def skewness_fw_geo(self, sk: float) -> str | None:
         """Skewness class name for a Folk & Ward geometric skewness value."""
         return _sk_fw_geo(sk)
 
-    def skewness_moments_log(self, sk: float) -> str:
+    def skewness_moments_log(self, sk: float) -> str | None:
         """Skewness class name for a logarithmic-moments skewness value."""
         return _sk_moments_log(sk)
 
-    def skewness_moments_geo(self, sk: float) -> str:
+    def skewness_moments_geo(self, sk: float) -> str | None:
         """Skewness class name for a geometric-moments skewness value."""
         return _sk_moments_geo(sk)
 
     # ── Kurtosis ──────────────────────────────────────────────────────
 
-    def kurtosis_fw_log(self, kg: float) -> str:
+    def kurtosis_fw_log(self, kg: float) -> str | None:
         """Kurtosis class name for a Folk & Ward logarithmic kurtosis value."""
         return _kurtosis_fw(kg)
 
-    def kurtosis_fw_geo(self, kg: float) -> str:
+    def kurtosis_fw_geo(self, kg: float) -> str | None:
         """Kurtosis class name for a Folk & Ward geometric kurtosis value."""
         return _kurtosis_fw(kg)
 
-    def kurtosis_moments_log(self, k: float) -> str:
+    def kurtosis_moments_log(self, k: float) -> str | None:
         """Kurtosis class name for a logarithmic-moments kurtosis value."""
         return _kurtosis_moments_log(k)
 
-    def kurtosis_moments_geo(self, k: float) -> str:
+    def kurtosis_moments_geo(self, k: float) -> str | None:
         """Kurtosis class name for a geometric-moments kurtosis value."""
         return _kurtosis_moments_geo(k)
 
@@ -382,7 +399,7 @@ class Classifier:
 
 def classify_mean_wentworth_phi(
     mean_phi: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str:
+) -> str | None:
     """Wentworth (or ISO 14688) grade name for a mean grain size in phi units."""
     table = _ISO14688_PHI if scheme == ClassificationScheme.ISO14688 else _WENTWORTH_PHI
     return _pick(table, mean_phi)
@@ -390,7 +407,7 @@ def classify_mean_wentworth_phi(
 
 def classify_mean_wentworth_um(
     mean_um: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str:
+) -> str | None:
     """Wentworth (or ISO 14688) grade name for a mean grain size in µm."""
     mean_mm = mean_um / 1000.0
     table = _ISO14688_UM if scheme == ClassificationScheme.ISO14688 else _WENTWORTH_UM
@@ -399,67 +416,67 @@ def classify_mean_wentworth_um(
 
 def classify_sorting_fw_log(
     std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str:
+) -> str | None:
     """Sorting class name for a Folk & Ward logarithmic (phi) standard deviation."""
     return _pick(_SORTING_PHI[scheme], std)
 
 
-def classify_skewness_fw_log(skewness: float) -> str:
+def classify_skewness_fw_log(skewness: float) -> str | None:
     """Skewness class name for a Folk & Ward logarithmic (phi) skewness value."""
     return _sk_fw_phi(skewness)
 
 
-def classify_kurtosis_fw_log(kurtosis: float) -> str:
+def classify_kurtosis_fw_log(kurtosis: float) -> str | None:
     """Kurtosis class name for a Folk & Ward logarithmic kurtosis value."""
     return _kurtosis_fw(kurtosis)
 
 
 def classify_sorting_fw_geo(
     std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str:
+) -> str | None:
     """Sorting class name for a Folk & Ward geometric standard deviation."""
     return _pick(_SORTING_GEO[scheme], std)
 
 
-def classify_skewness_fw_geo(skewness: float) -> str:
+def classify_skewness_fw_geo(skewness: float) -> str | None:
     """Skewness class name for a Folk & Ward geometric skewness value."""
     return _sk_fw_geo(skewness)
 
 
-def classify_kurtosis_fw_geo(kurtosis: float) -> str:
+def classify_kurtosis_fw_geo(kurtosis: float) -> str | None:
     """Kurtosis class name for a Folk & Ward geometric kurtosis value."""
     return _kurtosis_fw(kurtosis)
 
 
 def classify_sorting_moments_geo(
     std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str:
+) -> str | None:
     """Sorting class name for a geometric-moments standard deviation."""
     return _pick(_SORTING_GEO[scheme], std)
 
 
-def classify_skewness_moments_geo(skewness: float) -> str:
+def classify_skewness_moments_geo(skewness: float) -> str | None:
     """Skewness class name for a geometric-moments skewness value."""
     return _sk_moments_geo(skewness)
 
 
-def classify_kurtosis_moments_geo(kurtosis: float) -> str:
+def classify_kurtosis_moments_geo(kurtosis: float) -> str | None:
     """Kurtosis class name for a geometric-moments kurtosis value."""
     return _kurtosis_moments_geo(kurtosis)
 
 
 def classify_sorting_moments_log(
     std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str:
+) -> str | None:
     """Sorting class name for a logarithmic-moments standard deviation."""
     return _pick(_SORTING_PHI[scheme], std)
 
 
-def classify_skewness_moments_log(skewness: float) -> str:
+def classify_skewness_moments_log(skewness: float) -> str | None:
     """Skewness class name for a logarithmic-moments skewness value."""
     return _sk_moments_log(skewness)
 
 
-def classify_kurtosis_moments_log(kurtosis: float) -> str:
+def classify_kurtosis_moments_log(kurtosis: float) -> str | None:
     """Kurtosis class name for a logarithmic-moments kurtosis value."""
     return _kurtosis_moments_log(kurtosis)

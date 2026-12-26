@@ -120,15 +120,16 @@ class GrainSizeResult:
     fractions: Fractions
 
     # Textural descriptions (set by classification module)
-    descriptions: dict[str, str] = field(default_factory=dict[str, str])
+    descriptions: dict[str, str | None] = field(default_factory=dict[str, str | None])
     # Which classification scheme produced the descriptions
     scheme: ClassificationScheme = field(default=ClassificationScheme.GRADISTAT)
 
-    def to_dict(self) -> dict[str, float | str]:
+    def to_dict(self) -> dict[str, float | str | None]:
         """Flat dict suitable for a DataFrame row.
 
         Every value is a float except the ``desc_*`` entries, which carry the
-        classification strings from ``descriptions``.
+        classification strings from ``descriptions``, or ``None`` where the
+        statistic is NaN.
         """
         return {
             # Arithmetic

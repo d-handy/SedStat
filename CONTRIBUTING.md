@@ -124,7 +124,7 @@ not on how it was produced.
 
 
   # GOOD — what's actually in the codebase.
-  def classify_skewness_fw_log(skewness: float) -> str:
+  def classify_skewness_fw_log(skewness: float) -> str | None:
       """Skewness class name for a Folk & Ward logarithmic (phi) skewness value."""
   ```
 

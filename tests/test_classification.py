@@ -288,11 +288,15 @@ class TestISO14688Classifier:
 
 
 class TestPickFallback:
-    """_pick() falls back to the last threshold entry for a NaN value."""
+    """_pick() returns None for NaN and falls back to the last entry for +inf."""
 
-    def test_nan_value_falls_back_to_last_entry(self):
+    def test_nan_value_returns_none(self):
         thresholds = [(1.0, "a"), (2.0, "b"), (math.inf, "c")]
-        assert _pick(thresholds, float("nan")) == "c"
+        assert _pick(thresholds, float("nan")) is None
+
+    def test_infinite_value_falls_back_to_last_entry(self):
+        thresholds = [(1.0, "a"), (2.0, "b"), (math.inf, "c")]
+        assert _pick(thresholds, math.inf) == "c"
 
 
 # ---------------------------------------------------------------------------
@@ -496,3 +500,57 @@ class TestClassifier:
     def test_mean_wentworth_um_delegates(self):
         clf = Classifier()
         assert clf.mean_wentworth_um(182.5) == "Fine Sand"
+
+
+_CLF = Classifier()
+_ALL_CLASSIFIERS = [
+    classify_mean_wentworth_phi,
+    classify_mean_wentworth_um,
+    classify_sorting_fw_log,
+    classify_skewness_fw_log,
+    classify_kurtosis_fw_log,
+    classify_sorting_fw_geo,
+    classify_skewness_fw_geo,
+    classify_kurtosis_fw_geo,
+    classify_sorting_moments_geo,
+    classify_skewness_moments_geo,
+    classify_kurtosis_moments_geo,
+    classify_sorting_moments_log,
+    classify_skewness_moments_log,
+    classify_kurtosis_moments_log,
+    _CLF.mean_wentworth_phi,
+    _CLF.mean_wentworth_um,
+    _CLF.sorting_fw_log,
+    _CLF.sorting_fw_geo,
+    _CLF.sorting_moments_log,
+    _CLF.sorting_moments_geo,
+    _CLF.skewness_fw_log,
+    _CLF.skewness_fw_geo,
+    _CLF.skewness_moments_log,
+    _CLF.skewness_moments_geo,
+    _CLF.kurtosis_fw_log,
+    _CLF.kurtosis_fw_geo,
+    _CLF.kurtosis_moments_log,
+    _CLF.kurtosis_moments_geo,
+]
+
+
+class TestNaNHasNoClass:
+    """A NaN statistic gets None instead of the last class (#38)."""
+
+    @pytest.mark.parametrize("classify", _ALL_CLASSIFIERS, ids=lambda f: f.__qualname__)
+    def test_nan_returns_none(self, classify):
+        assert classify(math.nan) is None
+
+    @pytest.mark.parametrize("classify", _ALL_CLASSIFIERS, ids=lambda f: f.__qualname__)
+    def test_infinity_still_gets_a_class(self, classify):
+        assert isinstance(classify(math.inf), str)
+        assert isinstance(classify(-math.inf), str)
+
+    def test_compute_all_passes_none_through(self):
+        from sedstat.core.statistics import compute_all
+
+        result = compute_all([62.5, 125.0, 281.25, 562.5], [0.0, 100.0, 0.0])
+        assert result.descriptions["geo_skewness"] is None
+        assert result.descriptions["log_kurtosis"] is None
+        assert result.to_dict()["desc_geo_skewness"] is None
