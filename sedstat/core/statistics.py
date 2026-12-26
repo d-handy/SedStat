@@ -11,10 +11,10 @@ from __future__ import annotations
 import numpy as np
 
 from sedstat import _core
-from sedstat.core.classification import ClassificationScheme, Classifier
-from sedstat.core.fractions import compute_fractions
+from sedstat.core.classification import ClassificationScheme
 from sedstat.core.results import (
     FolkWardStats,
+    Fractions,
     GrainSizeResult,
     MomentStats,
     Percentiles,
@@ -211,48 +211,22 @@ def compute_all(
         168.2
     """
     classes_arr: np.ndarray = np.asarray(classes_um, dtype=float)
-    normalized, methods, pct_values = _core.compute_all(
-        classes_arr.tolist(), np.asarray(values, dtype=float).tolist()
+    normalized, methods, pct_values, frac_values, desc = _core.compute_all(
+        classes_arr.tolist(), np.asarray(values, dtype=float).tolist(), scheme.name
     )
-    values_arr: np.ndarray = np.asarray(normalized)
     arith, geo, log_ = (MomentStats(*m) for m in methods[:3])
     fw_log, fw_geo = (FolkWardStats(*m) for m in methods[3:])
-    pct = Percentiles(*pct_values)
-
-    # --- Fractions ---
-    # Use class upper bounds for fraction assignment (matches GRADISTAT)
-    upper_bounds = classes_arr if len(classes_arr) == len(values_arr) else classes_arr[1:]
-    frac = compute_fractions(upper_bounds, values_arr, scheme)
-
-    # --- Textural descriptions ---
-    clf = Classifier(scheme)
-    desc = {
-        "mean_wentworth": clf.mean_wentworth_phi(fw_log.mean),
-        "fw_log_sorting": clf.sorting_fw_log(fw_log.std),
-        "fw_log_skewness": clf.skewness_fw_log(fw_log.skewness),
-        "fw_log_kurtosis": clf.kurtosis_fw_log(fw_log.kurtosis),
-        "fw_geo_mean_wentworth": clf.mean_wentworth_um(fw_geo.mean),
-        "fw_geo_sorting": clf.sorting_fw_geo(fw_geo.std),
-        "fw_geo_skewness": clf.skewness_fw_geo(fw_geo.skewness),
-        "fw_geo_kurtosis": clf.kurtosis_fw_geo(fw_geo.kurtosis),
-        "geo_sorting": clf.sorting_moments_geo(geo.std),
-        "geo_skewness": clf.skewness_moments_geo(geo.skewness),
-        "geo_kurtosis": clf.kurtosis_moments_geo(geo.kurtosis),
-        "log_sorting": clf.sorting_moments_log(log_.std),
-        "log_skewness": clf.skewness_moments_log(log_.skewness),
-        "log_kurtosis": clf.kurtosis_moments_log(log_.kurtosis),
-    }
 
     return GrainSizeResult(
         classes_um=classes_arr.tolist(),
-        values=values_arr.tolist(),
+        values=normalized,
         arithmetic=arith,
         geometric=geo,
         logarithmic=log_,
         folk_ward_log=fw_log,
         folk_ward_geo=fw_geo,
-        percentiles=pct,
-        fractions=frac,
-        descriptions=desc,
+        percentiles=Percentiles(*pct_values),
+        fractions=Fractions(*frac_values),
+        descriptions=dict(desc),
         scheme=scheme,
     )

@@ -12,13 +12,6 @@ from sedstat import _core
 from sedstat.core.classification import ClassificationScheme
 from sedstat.core.results import Fractions
 
-_SILT_SAND_BOUNDARY_UM: dict[ClassificationScheme, float] = {
-    ClassificationScheme.GRADISTAT: 63.0,
-    ClassificationScheme.FOLK_WARD_1957: 63.0,
-    ClassificationScheme.USDA: 50.0,
-    ClassificationScheme.ISO14688: 63.0,
-}
-
 
 def compute_fractions(
     upper_bounds_um: np.ndarray,
@@ -52,7 +45,7 @@ def compute_fractions(
     ) = _core.compute_fractions(
         np.asarray(upper_bounds_um, dtype=float).tolist(),
         np.asarray(values, dtype=float).tolist(),
-        _SILT_SAND_BOUNDARY_UM[scheme],
+        scheme.name,
     )
     return Fractions(
         clay=clay,

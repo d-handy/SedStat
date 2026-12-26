@@ -7,6 +7,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::fractions::SiltSandBoundary;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClassificationError {
     UnknownScheme(String),
@@ -32,6 +34,16 @@ pub enum Scheme {
     FolkWard1957,
     Usda,
     Iso14688,
+}
+
+impl Scheme {
+    /// Silt/sand boundary of the scheme: 50 µm for USDA, 63 µm otherwise.
+    pub fn silt_sand_boundary(self) -> SiltSandBoundary {
+        match self {
+            Self::Usda => SiltSandBoundary::Um50,
+            Self::Gradistat | Self::FolkWard1957 | Self::Iso14688 => SiltSandBoundary::Um63,
+        }
+    }
 }
 
 impl FromStr for Scheme {

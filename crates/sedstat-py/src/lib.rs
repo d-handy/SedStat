@@ -5,7 +5,7 @@ mod _core {
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use sedstat_core::classification::{self, Measure, Scheme};
-    use sedstat_core::fractions::{self, SiltSandBoundary};
+    use sedstat_core::fractions::{self, Fractions};
     use sedstat_core::statistics::{self, FolkWardStats, MomentStats};
     use sedstat_core::{percentiles, stokes};
 
@@ -70,20 +70,20 @@ mod _core {
     fn compute_fractions(
         upper_bounds_um: Vec<f64>,
         values: Vec<f64>,
-        silt_sand_boundary_um: f64,
+        scheme: &str,
     ) -> PyResult<[f64; 8]> {
-        let boundary = if silt_sand_boundary_um == 63.0 {
-            SiltSandBoundary::Um63
-        } else if silt_sand_boundary_um == 50.0 {
-            SiltSandBoundary::Um50
-        } else {
-            return Err(PyValueError::new_err(format!(
-                "silt_sand_boundary_um must be 63 or 50; got {silt_sand_boundary_um:?}."
-            )));
-        };
-        let f = fractions::compute_fractions(&upper_bounds_um, &values, boundary)
-            .map_err(value_error)?;
-        Ok([
+        let boundary = scheme
+            .parse::<Scheme>()
+            .map_err(value_error)?
+            .silt_sand_boundary();
+        Ok(fraction_list(
+            fractions::compute_fractions(&upper_bounds_um, &values, boundary)
+                .map_err(value_error)?,
+        ))
+    }
+
+    fn fraction_list(f: Fractions) -> [f64; 8] {
+        [
             f.clay,
             f.fine_silt,
             f.medium_silt,
@@ -92,7 +92,7 @@ mod _core {
             f.medium_sand,
             f.coarse_sand,
             f.gravel,
-        ])
+        ]
     }
 
     /// Returns mean, std, skewness, kurtosis, as do the four functions below.
@@ -142,12 +142,24 @@ mod _core {
 
     /// The normalised values; the arithmetic, geometric and logarithmic
     /// moments and Folk & Ward log and geo, each as mean, std, skewness,
-    /// kurtosis; and P5 to P95 as in `compute_percentiles`.
-    type AllStatistics = (Vec<f64>, [[f64; 4]; 5], [f64; 9]);
+    /// kurtosis; P5 to P95 as in `compute_percentiles`; the fractions as in
+    /// `compute_fractions`; and the descriptions as key/name pairs.
+    type AllStatistics = (
+        Vec<f64>,
+        [[f64; 4]; 5],
+        [f64; 9],
+        [f64; 8],
+        Vec<(&'static str, Option<&'static str>)>,
+    );
 
     #[pyfunction]
-    fn compute_all(classes_um: Vec<f64>, values: Vec<f64>) -> PyResult<AllStatistics> {
-        let s = statistics::compute_all(&classes_um, &values).map_err(value_error)?;
+    fn compute_all(
+        classes_um: Vec<f64>,
+        values: Vec<f64>,
+        scheme: &str,
+    ) -> PyResult<AllStatistics> {
+        let scheme: Scheme = scheme.parse().map_err(value_error)?;
+        let s = statistics::compute_all(&classes_um, &values, scheme).map_err(value_error)?;
         let p = s.percentiles;
         Ok((
             s.values,
@@ -159,6 +171,8 @@ mod _core {
                 folk_ward_list(s.folk_ward_geo),
             ],
             [p.p5, p.p10, p.p16, p.p25, p.p50, p.p75, p.p84, p.p90, p.p95],
+            fraction_list(s.fractions),
+            s.descriptions,
         ))
     }
 
