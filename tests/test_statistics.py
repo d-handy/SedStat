@@ -651,6 +651,13 @@ class TestComputePercentile:
         p50_off = compute_percentile(self.CLASSES, slightly_off_values, 50.0)
         assert p50_off == pytest.approx(p50_exact, rel=0.01)
 
+    def test_p100_is_the_coarsest_occupied_bound(self):
+        """Empty coarse classes do not move P100 beyond the last occupied class (#38)."""
+        from sedstat.core.statistics import compute_percentile
+
+        boundaries = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0]
+        assert compute_percentile(boundaries, [30.0, 40.0, 30.0, 0.0, 0.0], 100.0) == 8.0
+
 
 class TestArithmeticMoments:
     """Arithmetic (linear-µm) moments of the Mablethorpe distribution.
@@ -784,6 +791,25 @@ class TestValidation:
     def test_repeated_boundary_raises(self):
         with pytest.raises(ValueError, match="increasing"):
             compute_all([1.0, 1.0, 2.0], [40.0, 60.0])
+
+    @pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf])
+    def test_non_finite_input_raises(self, bad):
+        """NaN and inf are rejected in either argument (#38)."""
+        with pytest.raises(ValueError, match="values must be finite"):
+            compute_all([1.0, 2.0, 4.0], [40.0, bad])
+        with pytest.raises(ValueError, match="classes_um must be finite"):
+            compute_all([1.0, 2.0, bad], [40.0, 60.0])
+
+    def test_single_occupied_class_has_undefined_shape(self):
+        """One occupied class gives NaN skewness and kurtosis, not rounding noise (#38).
+
+        The middle class has its geometric midpoint at 187.5 µm, where ln
+        and exp do not round-trip exactly.
+        """
+        result = compute_all([62.5, 125.0, 281.25, 562.5], [0.0, 100.0, 0.0])
+        assert result.geometric.std == 1.0
+        assert math.isnan(result.geometric.skewness)
+        assert math.isnan(result.geometric.kurtosis)
 
 
 # ---------------------------------------------------------------------------

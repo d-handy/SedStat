@@ -21,6 +21,11 @@ pub enum StatisticsError {
     },
     CumulEmpty,
     EmptyValues,
+    NonFinite {
+        name: &'static str,
+        index: usize,
+        value: f64,
+    },
     NegativeValues,
     ZeroSum,
     TotalOutOfRange {
@@ -42,18 +47,18 @@ impl fmt::Display for StatisticsError {
             }
             Self::CumulEmpty => write!(f, "cumul is empty."),
             Self::EmptyValues => write!(f, "values must not be empty."),
+            Self::NonFinite { name, index, value } => {
+                write!(
+                    f,
+                    "{name} must be finite; found {value:?} at index {index}."
+                )
+            }
             Self::NegativeValues => write!(f, "values must not contain negative numbers."),
             Self::ZeroSum => write!(f, "values sum to zero."),
             Self::TotalOutOfRange { total } => {
-                // The message has always spelled NaN as "nan".
-                let total = if total.is_nan() {
-                    "nan".to_string()
-                } else {
-                    format!("{total:.2}")
-                };
                 write!(
                     f,
-                    "values sum to {total}; expected 100 ± {TOTAL_TOLERANCE_PCT:.0}. \
+                    "values sum to {total:.2}; expected 100 ± {TOTAL_TOLERANCE_PCT:.0}. \
                      Normalize your data before passing it to compute_all()."
                 )
             }
@@ -139,6 +144,21 @@ fn central_sum(midpoints: &[f64], values: &[f64], centre: f64, power: f64) -> f6
         .sum()
 }
 
+/// Whether all weight sits on one midpoint. The spread is then exactly
+/// zero, but computing it leaves rounding noise that turns skewness and
+/// kurtosis into ±1 and 1 instead of NaN.
+fn single_midpoint(midpoints: &[f64], values: &[f64]) -> bool {
+    let mut occupied = midpoints
+        .iter()
+        .zip(values)
+        .filter(|&(_, &f)| f != 0.0)
+        .map(|(&m, _)| m);
+    match occupied.next() {
+        Some(first) => occupied.all(|m| m == first),
+        None => false,
+    }
+}
+
 /// Mean, standard deviation, skewness and kurtosis of `midpoints` weighted by `values`.
 fn moments(midpoints: &[f64], values: &[f64]) -> (f64, f64, f64, f64) {
     let mean = midpoints
@@ -147,6 +167,9 @@ fn moments(midpoints: &[f64], values: &[f64]) -> (f64, f64, f64, f64) {
         .map(|(&m, &f)| f * m)
         .sum::<f64>()
         / 100.0;
+    if mean.is_finite() && single_midpoint(midpoints, values) {
+        return (mean, 0.0, f64::NAN, f64::NAN);
+    }
     let std = (central_sum(midpoints, values, mean, 2.0) / 100.0).sqrt();
     let skewness = safe_ratio(
         central_sum(midpoints, values, mean, 3.0),
@@ -184,6 +207,14 @@ pub fn moments_geometric(
     check_moment_input(midpoints_um, values)?;
     let ln_m: Vec<f64> = midpoints_um.iter().map(|m| m.ln()).collect();
     let mean = (ln_m.iter().zip(values).map(|(&l, &f)| f * l).sum::<f64>() / 100.0).exp();
+    if mean.is_finite() && single_midpoint(midpoints_um, values) {
+        return Ok(MomentStats {
+            mean,
+            std: 1.0,
+            skewness: f64::NAN,
+            kurtosis: f64::NAN,
+        });
+    }
     let ln_mean = mean.ln();
     let ln_std = (central_sum(&ln_m, values, ln_mean, 2.0) / 100.0).sqrt();
     Ok(MomentStats {
@@ -283,6 +314,11 @@ fn validate(classes_um: &[f64], values: &[f64]) -> Result<(), StatisticsError> {
     if values.is_empty() {
         return Err(StatisticsError::EmptyValues);
     }
+    for (name, xs) in [("values", values), ("classes_um", classes_um)] {
+        if let Some((index, &value)) = xs.iter().enumerate().find(|(_, x)| !x.is_finite()) {
+            return Err(StatisticsError::NonFinite { name, index, value });
+        }
+    }
     if values.iter().any(|&v| v < 0.0) {
         return Err(StatisticsError::NegativeValues);
     }
@@ -301,9 +337,7 @@ fn validate(classes_um: &[f64], values: &[f64]) -> Result<(), StatisticsError> {
             values: n,
         });
     }
-    // Checked on the difference, so a NaN boundary or an inf - inf step
-    // passes; see #38.
-    if classes_um.windows(2).any(|w| w[1] - w[0] <= 0.0) {
+    if classes_um.windows(2).any(|w| w[1] <= w[0]) {
         return Err(StatisticsError::NotIncreasing);
     }
     // The geometric and logarithmic methods take logs of the boundaries; a
@@ -354,17 +388,29 @@ fn cumulative(values: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// Cumulative curve and matching boundaries in µm, starting at 0 % on the
-/// lower bound of the first class.
+/// Cumulative curve and matching boundaries in µm over the occupied
+/// classes, from 0 % on the lower bound of the first occupied class to
+/// exactly 100 % on the upper bound of the last. `values` must be
+/// normalised.
 ///
-/// Without that first point, interpolation clamps every percentile at or
+/// Without the 0 % point, interpolation clamps every percentile at or
 /// below the first class's share to its upper bound instead of
-/// interpolating inside the class.
+/// interpolating inside the class. Empty classes at either end are left
+/// out so that P0 and P100 are the finest and coarsest occupied bounds
+/// whatever the rounding of the total.
 fn anchored_curve(lower: &[f64], upper: &[f64], values: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let first = values.iter().position(|&v| v > 0.0).unwrap_or(0);
+    let last = values
+        .iter()
+        .rposition(|&v| v > 0.0)
+        .unwrap_or(values.len() - 1);
     let mut cumul = vec![0.0];
-    cumul.extend(cumulative(values));
-    let mut um = vec![lower[0]];
-    um.extend_from_slice(upper);
+    cumul.extend(cumulative(&values[first..=last]));
+    if let Some(end) = cumul.last_mut() {
+        *end = 100.0;
+    }
+    let mut um = vec![lower[first]];
+    um.extend_from_slice(&upper[first..=last]);
     (cumul, um)
 }
 
@@ -651,16 +697,74 @@ mod tests {
     }
 
     #[test]
-    fn nan_boundary_passes_validation() {
-        let s = compute_all(
-            &[63.0, 125.0, f64::NAN, 500.0, 1000.0],
-            &[10.0, 25.0, 35.0, 20.0, 10.0],
-        )
-        .unwrap();
+    fn non_finite_input_is_rejected() {
+        let classes = [63.0, 125.0, 250.0, 500.0, 1000.0];
+        let values = [10.0, 25.0, 35.0, 20.0, 10.0];
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let mut v = values;
+            v[2] = bad;
+            let err = compute_all(&classes, &v).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    StatisticsError::NonFinite {
+                        name: "values",
+                        index: 2,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+            let mut c = classes;
+            c[4] = bad;
+            let err = compute_percentile(&c, &values, 50.0).unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    StatisticsError::NonFinite {
+                        name: "classes_um",
+                        index: 4,
+                        ..
+                    }
+                ),
+                "{err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn single_occupied_class_has_nan_shape_despite_rounding() {
+        // ln and exp do not round-trip exactly for these midpoints, which
+        // used to leave a spread of about 1e-15 and skewness -1, kurtosis 1.
+        for mid in [187.5, 500.0] {
+            let g = moments_geometric(&[93.75, mid, 1000.0], &[0.0, 100.0, 0.0]).unwrap();
+            assert_eq!(g.std, 1.0, "{g:?}");
+            assert!(g.skewness.is_nan() && g.kurtosis.is_nan(), "{g:?}");
+        }
+        // Middle class 125–281.25 µm has its geometric midpoint at 187.5 µm.
+        let s = compute_all(&[62.5, 125.0, 281.25, 562.5], &[0.0, 100.0, 0.0]).unwrap();
+        assert_eq!(s.geometric.std, 1.0, "{s:?}");
         assert!(
-            s.arithmetic.mean.is_nan() && s.percentiles.p50.is_nan(),
+            s.geometric.skewness.is_nan() && s.geometric.kurtosis.is_nan(),
             "{s:?}"
         );
+    }
+
+    #[test]
+    fn p100_is_the_upper_bound_of_the_last_occupied_class() {
+        // The example from #38: two empty coarse classes above 8 µm.
+        let classes = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
+        let values = [30.0, 40.0, 30.0, 0.0, 0.0];
+        assert_eq!(compute_percentile(&classes, &values, 100.0).unwrap(), 8.0);
+        // A total that rounds up to 100.00000000000001 gives the same bound.
+        let rounded_up = [30.0, 40.0, 30.000000000000014, 0.0, 0.0];
+        assert_eq!(
+            compute_percentile(&classes, &rounded_up, 100.0).unwrap(),
+            8.0
+        );
+        // Empty fine classes: P0 is the lower bound of the first occupied class.
+        let fine_empty = [0.0, 0.0, 30.0, 40.0, 30.0];
+        assert_eq!(compute_percentile(&classes, &fine_empty, 0.0).unwrap(), 4.0);
     }
 
     #[test]
@@ -671,8 +775,12 @@ mod tests {
             "values sum to 1.00; expected 100 ± 10. Normalize your data before passing it to compute_all()."
         );
         assert_eq!(
-            msg(StatisticsError::TotalOutOfRange { total: f64::NAN }),
-            "values sum to nan; expected 100 ± 10. Normalize your data before passing it to compute_all()."
+            msg(StatisticsError::NonFinite {
+                name: "values",
+                index: 2,
+                value: f64::NAN
+            }),
+            "values must be finite; found NaN at index 2."
         );
         assert_eq!(
             msg(StatisticsError::ClassesLength {

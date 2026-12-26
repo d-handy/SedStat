@@ -158,9 +158,10 @@ def compute_percentile(
         The interpolated grain diameter in µm.
 
     Raises:
-        ValueError: If *values* is empty, has negative entries or sums to
-            zero or outside 100 ± 10, or if *classes_um* has neither N nor
-            N+1 entries or is not strictly increasing and positive.
+        ValueError: If either argument contains NaN or inf, if *values* is
+            empty, has negative entries or sums to zero or outside 100 ± 10,
+            or if *classes_um* has neither N nor N+1 entries or is not
+            strictly increasing and positive.
 
     Example:
         >>> classes_um = [63.0, 125.0, 250.0, 500.0, 1000.0]
@@ -197,9 +198,10 @@ def compute_all(
         percentiles, fractions, and textural descriptions.
 
     Raises:
-        ValueError: If *values* is empty, has negative entries or sums to
-            zero or outside 100 ± 10, or if *classes_um* has neither N nor
-            N+1 entries or is not strictly increasing and positive.
+        ValueError: If either argument contains NaN or inf, if *values* is
+            empty, has negative entries or sums to zero or outside 100 ± 10,
+            or if *classes_um* has neither N nor N+1 entries or is not
+            strictly increasing and positive.
 
     Example:
         >>> classes_um = [63.0, 125.0, 250.0, 500.0, 1000.0]
