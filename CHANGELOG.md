@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - maturin replaces hatchling as the build backend, and installing from
   source needs Rust 1.100 or later. A Rust extension `sedstat._core` will
   take over the core computations module by module (#26)
+- `Classifier` and the `classify_*` functions return `None` for a NaN
+  statistic instead of the last class, so `GrainSizeResult.descriptions`
+  and the `desc_*` entries of `to_dict()` can be `None` (#38)
 
 ### Removed
 
