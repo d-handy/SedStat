@@ -910,11 +910,7 @@ class TestBimodality:
         assert [m[0] for m in modes] == [2.0, 4.0]
 
     def test_detect_modes_min_prominence_filters_small_peaks(self):
-        """min_prominence actually filters small peaks, not just that the argument is accepted.
-
-        Peak detection delegates to scipy.signal.find_peaks; verify
-        min_prominence actually filters peaks, not just that it's accepted.
-        """
+        """min_prominence actually filters small peaks, not just that the argument is accepted."""
         from sedstat.core.bimodality import detect_modes
 
         classes = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]

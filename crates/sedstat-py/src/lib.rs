@@ -4,6 +4,7 @@
 mod _core {
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
+    use sedstat_core::bimodality;
     use sedstat_core::classification::{self, Measure, Scheme};
     use sedstat_core::fractions::{self, Fractions};
     use sedstat_core::statistics::{self, FolkWardStats, MomentStats};
@@ -189,5 +190,31 @@ mod _core {
     fn sorting_class_names(scheme: &str) -> PyResult<Vec<&'static str>> {
         let scheme: Scheme = scheme.parse().map_err(value_error)?;
         Ok(classification::sorting_class_names(scheme))
+    }
+
+    /// A negative `smooth_window` skips the smoothing, as 0 and 1 do.
+    #[pyfunction]
+    fn detect_modes(
+        classes_um: Vec<f64>,
+        values: Vec<f64>,
+        min_pct: f64,
+        smooth_window: i64,
+        min_prominence: Option<f64>,
+        min_separation: Option<f64>,
+    ) -> PyResult<Vec<(f64, f64)>> {
+        bimodality::detect_modes(
+            &classes_um,
+            &values,
+            min_pct,
+            usize::try_from(smooth_window).unwrap_or(0),
+            min_prominence,
+            min_separation,
+        )
+        .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn bimodality_coefficient(skewness: f64, kurtosis: f64) -> f64 {
+        bimodality::bimodality_coefficient(skewness, kurtosis)
     }
 }

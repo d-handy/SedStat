@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- scipy as a dependency. `detect_modes` finds the peaks in the Rust
+  extension (#26)
 - The planned desktop application: the `gui` extra, the `sedstat` command,
   and the Qt tests. The application becomes a separate project that depends
   on SedStat (#25)
