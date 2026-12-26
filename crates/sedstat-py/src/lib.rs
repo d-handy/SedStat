@@ -4,6 +4,7 @@
 mod _core {
     use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
+    use sedstat_core::classification::{self, Measure, Scheme};
     use sedstat_core::fractions::{self, SiltSandBoundary};
     use sedstat_core::statistics::{self, FolkWardStats, MomentStats};
     use sedstat_core::{percentiles, stokes};
@@ -159,5 +160,20 @@ mod _core {
             ],
             [p.p5, p.p10, p.p16, p.p25, p.p50, p.p75, p.p84, p.p90, p.p95],
         ))
+    }
+
+    /// Class name of `value`; `measure` is a `Classifier` method name and
+    /// `scheme` a `ClassificationScheme` member name.
+    #[pyfunction]
+    fn classify(measure: &str, value: f64, scheme: &str) -> PyResult<Option<&'static str>> {
+        let measure: Measure = measure.parse().map_err(value_error)?;
+        let scheme: Scheme = scheme.parse().map_err(value_error)?;
+        Ok(classification::classify(measure, value, scheme))
+    }
+
+    #[pyfunction]
+    fn sorting_class_names(scheme: &str) -> PyResult<Vec<&'static str>> {
+        let scheme: Scheme = scheme.parse().map_err(value_error)?;
+        Ok(classification::sorting_class_names(scheme))
     }
 }
