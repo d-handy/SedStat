@@ -189,7 +189,7 @@ credentials to configure.
 * **No unnecessary comments.** Only add a comment when the *why* is non-obvious: a hidden constraint, a subtle invariant, or a workaround for a specific bug. Do not describe what the code does.
 * **No speculative abstractions.** Three similar lines are better than a premature helper. Only generalise when there are three or more concrete call sites.
 * **No broad exception handling.** Catch only the specific exception types that can actually occur. Never use bare `except Exception`.
-* **Validate at system boundaries only.** Trust numpy/scipy guarantees internally. Validate user input and data parsed from external files (`.$av`, CSV).
+* **Validate at system boundaries only.** Trust numpy guarantees internally. Validate user input and data parsed from external files (`.$av`, CSV).
 * **Methodological decisions are user-configurable, not hardcoded.** A statistical or classification choice that isn't the single obviously-correct answer (a reconciliation strategy, a rounding convention, an interpolation method) needs a discussion first and should end up as a real parameter or setting, not something picked once and hardcoded.
 
 ## Coding style
