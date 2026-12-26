@@ -24,3 +24,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The planned desktop application: the `gui` extra, the `sedstat` command,
   and the Qt tests. The application becomes a separate project that depends
   on SedStat (#25)
+
+### Fixed
+
+- `compute_all` and `compute_percentile` reject NaN and inf in `values` and
+  `classes_um` with a message naming the argument and index; NaN in
+  `classes_um` used to pass and give NaN results (#38)
+- With a single occupied class, the moment methods return zero spread and
+  NaN skewness and kurtosis; rounding noise used to give finite values such
+  as skewness -1 and kurtosis 1 (#38)
+- `compute_percentile(..., 100)` returns the upper bound of the coarsest
+  occupied class; with empty coarse classes it depended on rounding of the
+  total (#38)
