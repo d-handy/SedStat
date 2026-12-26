@@ -6,6 +6,8 @@
 
 use std::fmt;
 
+use crate::classification::{Measure, Scheme, classify};
+use crate::fractions::{self, FractionError, Fractions};
 use crate::percentiles::{self, PercentileError, Percentiles, interp, phi};
 
 // Instrument exports rarely sum to exactly 100 % (vendor rounding, a partly
@@ -37,6 +39,7 @@ pub enum StatisticsError {
     },
     NotIncreasing,
     NotPositive,
+    Fraction(FractionError),
 }
 
 impl fmt::Display for StatisticsError {
@@ -79,11 +82,18 @@ impl fmt::Display for StatisticsError {
                  zero or negative. Use a small positive lower bound (e.g. 0.01) \
                  instead of 0 for an open-ended finest class."
             ),
+            Self::Fraction(e) => e.fmt(f),
         }
     }
 }
 
 impl std::error::Error for StatisticsError {}
+
+impl From<FractionError> for StatisticsError {
+    fn from(e: FractionError) -> Self {
+        Self::Fraction(e)
+    }
+}
 
 impl From<PercentileError> for StatisticsError {
     fn from(e: PercentileError) -> Self {
@@ -297,7 +307,8 @@ pub fn folk_ward_geometric(cumul: &[f64], um: &[f64]) -> Result<FolkWardStats, S
     })
 }
 
-/// All five methods and the percentiles of one distribution.
+/// All five methods, the percentiles, the fractions and the class names of
+/// one distribution.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Statistics {
     /// The input values normalised to sum to 100.
@@ -308,6 +319,10 @@ pub struct Statistics {
     pub folk_ward_log: FolkWardStats,
     pub folk_ward_geo: FolkWardStats,
     pub percentiles: Percentiles,
+    pub fractions: Fractions,
+    /// Textural class names under the requested scheme, keyed as in
+    /// `GrainSizeResult.descriptions`; `None` where the statistic is NaN.
+    pub descriptions: Vec<(&'static str, Option<&'static str>)>,
 }
 
 fn validate(classes_um: &[f64], values: &[f64]) -> Result<(), StatisticsError> {
@@ -429,11 +444,48 @@ pub fn compute_percentile(
     Ok(percentiles::compute_percentile(&cumul, &um, pct)?)
 }
 
-/// All five methods and the percentiles of a distribution.
+/// Class names of the Folk & Ward and moment statistics, in the key order of
+/// `GrainSizeResult.descriptions`.
+fn descriptions(
+    fw_log: &FolkWardStats,
+    fw_geo: &FolkWardStats,
+    geo: &MomentStats,
+    log: &MomentStats,
+    scheme: Scheme,
+) -> Vec<(&'static str, Option<&'static str>)> {
+    use Measure::*;
+    [
+        ("mean_wentworth", MeanWentworthPhi, fw_log.mean),
+        ("fw_log_sorting", SortingFwLog, fw_log.std),
+        ("fw_log_skewness", SkewnessFwLog, fw_log.skewness),
+        ("fw_log_kurtosis", KurtosisFwLog, fw_log.kurtosis),
+        ("fw_geo_mean_wentworth", MeanWentworthUm, fw_geo.mean),
+        ("fw_geo_sorting", SortingFwGeo, fw_geo.std),
+        ("fw_geo_skewness", SkewnessFwGeo, fw_geo.skewness),
+        ("fw_geo_kurtosis", KurtosisFwGeo, fw_geo.kurtosis),
+        ("geo_sorting", SortingMomentsGeo, geo.std),
+        ("geo_skewness", SkewnessMomentsGeo, geo.skewness),
+        ("geo_kurtosis", KurtosisMomentsGeo, geo.kurtosis),
+        ("log_sorting", SortingMomentsLog, log.std),
+        ("log_skewness", SkewnessMomentsLog, log.skewness),
+        ("log_kurtosis", KurtosisMomentsLog, log.kurtosis),
+    ]
+    .into_iter()
+    .map(|(key, measure, value)| (key, classify(measure, value, scheme)))
+    .collect()
+}
+
+/// All five methods, the percentiles, the fractions and the textural class
+/// names of a distribution.
 ///
 /// `classes_um` holds `n + 1` increasing class boundaries or `n` upper
 /// bounds in µm; `values` holds `n` percentages summing to 100 ± 10.
-pub fn compute_all(classes_um: &[f64], values: &[f64]) -> Result<Statistics, StatisticsError> {
+/// `scheme` sets the silt/sand boundary of the fractions and the class names.
+pub fn compute_all(
+    classes_um: &[f64],
+    values: &[f64],
+    scheme: Scheme,
+) -> Result<Statistics, StatisticsError> {
     let values = normalised(classes_um, values)?;
     let (lower, upper) = class_bounds_um(classes_um, values.len());
     let mid_um: Vec<f64> = lower
@@ -451,13 +503,27 @@ pub fn compute_all(classes_um: &[f64], values: &[f64]) -> Result<Statistics, Sta
     let mid_phi: Vec<f64> = mid_um.iter().map(|&m| phi(m)).collect();
     let (cumul, um) = anchored_curve(&lower, &upper, &values);
     let phi_curve: Vec<f64> = um.iter().map(|&d| phi(d)).collect();
+    let geometric = moments_geometric(&mid_um, &values)?;
+    let logarithmic = moments_logarithmic(&mid_phi, &values)?;
+    let folk_ward_log = folk_ward_logarithmic(&cumul, &phi_curve)?;
+    let folk_ward_geo = folk_ward_geometric(&cumul, &um)?;
+    // Fractions are assigned by upper class bound, as in GRADISTAT.
+    let fractions = fractions::compute_fractions(&upper, &values, scheme.silt_sand_boundary())?;
     Ok(Statistics {
         arithmetic: moments_arithmetic(&mid_um_arith, &values)?,
-        geometric: moments_geometric(&mid_um, &values)?,
-        logarithmic: moments_logarithmic(&mid_phi, &values)?,
-        folk_ward_log: folk_ward_logarithmic(&cumul, &phi_curve)?,
-        folk_ward_geo: folk_ward_geometric(&cumul, &um)?,
+        descriptions: descriptions(
+            &folk_ward_log,
+            &folk_ward_geo,
+            &geometric,
+            &logarithmic,
+            scheme,
+        ),
+        geometric,
+        logarithmic,
+        folk_ward_log,
+        folk_ward_geo,
         percentiles: percentiles::compute_percentiles(&cumul, &um)?,
+        fractions,
         values,
     })
 }
@@ -622,7 +688,7 @@ mod tests {
             (mid[0] - (125.0f64 * 250.0).sqrt()).abs() < 1e-10,
             "{mid:?}"
         );
-        let s = compute_all(&[250.0], &[100.0]).unwrap();
+        let s = compute_all(&[250.0], &[100.0], Scheme::Gradistat).unwrap();
         assert!(s.folk_ward_geo.mean.is_finite(), "{s:?}");
     }
 
@@ -654,12 +720,12 @@ mod tests {
 
     #[test]
     fn compute_all_normalises_to_100() {
-        let s = compute_all(&[0.5, 1.0, 2.0], &[39.0, 60.0]).unwrap();
+        let s = compute_all(&[0.5, 1.0, 2.0], &[39.0, 60.0], Scheme::Gradistat).unwrap();
         let total: f64 = s.values.iter().sum();
         assert!((total - 100.0).abs() < 1e-12, "{:?}", s.values);
         assert_eq!(
             s.percentiles,
-            compute_all(&[0.5, 1.0, 2.0], &s.values)
+            compute_all(&[0.5, 1.0, 2.0], &s.values, Scheme::Gradistat)
                 .unwrap()
                 .percentiles
         );
@@ -687,13 +753,13 @@ mod tests {
         ];
         for (classes, values, err) in cases {
             assert_eq!(
-                compute_all(classes, values),
+                compute_all(classes, values, Scheme::Gradistat),
                 Err(err.clone()),
                 "{classes:?}"
             );
             assert_eq!(compute_percentile(classes, values, 50.0), Err(err));
         }
-        assert!(compute_all(&[1.0, 2.0], &[40.0, 60.0]).is_ok());
+        assert!(compute_all(&[1.0, 2.0], &[40.0, 60.0], Scheme::Gradistat).is_ok());
     }
 
     #[test]
@@ -703,7 +769,7 @@ mod tests {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut v = values;
             v[2] = bad;
-            let err = compute_all(&classes, &v).unwrap_err();
+            let err = compute_all(&classes, &v, Scheme::Gradistat).unwrap_err();
             assert!(
                 matches!(
                     err,
@@ -742,7 +808,12 @@ mod tests {
             assert!(g.skewness.is_nan() && g.kurtosis.is_nan(), "{g:?}");
         }
         // Middle class 125–281.25 µm has its geometric midpoint at 187.5 µm.
-        let s = compute_all(&[62.5, 125.0, 281.25, 562.5], &[0.0, 100.0, 0.0]).unwrap();
+        let s = compute_all(
+            &[62.5, 125.0, 281.25, 562.5],
+            &[0.0, 100.0, 0.0],
+            Scheme::Gradistat,
+        )
+        .unwrap();
         assert_eq!(s.geometric.std, 1.0, "{s:?}");
         assert!(
             s.geometric.skewness.is_nan() && s.geometric.kurtosis.is_nan(),
@@ -789,5 +860,67 @@ mod tests {
             }),
             "classes_um length (4) must equal len(values) (2) or len(values)+1 (3)."
         );
+    }
+
+    #[test]
+    fn descriptions_follow_the_result_keys() {
+        let s = compute_all(
+            &[63.0, 125.0, 250.0, 500.0, 1000.0],
+            &[10.0, 25.0, 35.0, 20.0, 10.0],
+            Scheme::Gradistat,
+        )
+        .unwrap();
+        let keys: Vec<&str> = s.descriptions.iter().map(|&(k, _)| k).collect();
+        assert_eq!(
+            keys,
+            [
+                "mean_wentworth",
+                "fw_log_sorting",
+                "fw_log_skewness",
+                "fw_log_kurtosis",
+                "fw_geo_mean_wentworth",
+                "fw_geo_sorting",
+                "fw_geo_skewness",
+                "fw_geo_kurtosis",
+                "geo_sorting",
+                "geo_skewness",
+                "geo_kurtosis",
+                "log_sorting",
+                "log_skewness",
+                "log_kurtosis",
+            ]
+        );
+        assert_eq!(
+            s.descriptions[0].1,
+            classify(
+                Measure::MeanWentworthPhi,
+                s.folk_ward_log.mean,
+                Scheme::Gradistat
+            )
+        );
+    }
+
+    #[test]
+    fn scheme_sets_the_silt_sand_boundary_of_the_fractions() {
+        // A class ending at 60 µm: coarse silt with a 63 µm boundary, fine
+        // sand under USDA's 50 µm.
+        let classes = [20.0, 60.0];
+        let values = [100.0];
+        let gradistat = compute_all(&classes, &values, Scheme::Gradistat).unwrap();
+        let usda = compute_all(&classes, &values, Scheme::Usda).unwrap();
+        assert_eq!(gradistat.fractions.coarse_silt, 100.0);
+        assert_eq!(usda.fractions.fine_sand, 100.0);
+    }
+
+    #[test]
+    fn single_occupied_class_has_no_shape_description() {
+        let s = compute_all(
+            &[62.5, 125.0, 281.25, 562.5],
+            &[0.0, 100.0, 0.0],
+            Scheme::Gradistat,
+        )
+        .unwrap();
+        let geo_skewness = s.descriptions.iter().find(|&&(k, _)| k == "geo_skewness");
+        assert_eq!(geo_skewness, Some(&("geo_skewness", None)));
     }
 }
