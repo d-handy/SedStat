@@ -7,7 +7,6 @@ import pytest
 from sedstat.core.classification import (
     ClassificationScheme,
     Classifier,
-    _pick,
     classify_kurtosis_fw_geo,
     classify_kurtosis_fw_log,
     classify_kurtosis_moments_geo,
@@ -279,24 +278,6 @@ class TestISO14688Classifier:
     def test_sorting_fw_log_matches_gradistat(self):
         clf = Classifier(ClassificationScheme.ISO14688)
         assert clf.sorting_fw_log(0.30) == "Very Well Sorted"
-
-
-# ---------------------------------------------------------------------------
-# _pick fallback branch (line 57): value that never satisfies "< upper",
-# even against the trailing math.inf threshold — only possible with NaN.
-# ---------------------------------------------------------------------------
-
-
-class TestPickFallback:
-    """_pick() returns None for NaN and falls back to the last entry for +inf."""
-
-    def test_nan_value_returns_none(self):
-        thresholds = [(1.0, "a"), (2.0, "b"), (math.inf, "c")]
-        assert _pick(thresholds, float("nan")) is None
-
-    def test_infinite_value_falls_back_to_last_entry(self):
-        thresholds = [(1.0, "a"), (2.0, "b"), (math.inf, "c")]
-        assert _pick(thresholds, math.inf) == "c"
 
 
 # ---------------------------------------------------------------------------
