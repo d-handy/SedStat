@@ -592,13 +592,13 @@ class TestAgainstGoossens2008AtterbergCylinder:
         upper_um, values = sediment
         result = compute_all(upper_um, values)
         expected = self._hand_linear_interp_d50(upper_um, values)
-        assert result.percentiles.d50 == pytest.approx(expected, rel=0.02)
+        assert result.percentiles.p50 == pytest.approx(expected, rel=0.02)
 
     def test_coarse_to_fine_ordering_matches_paper(self):
-        d50_a = compute_all(*self.SEDIMENT_A).percentiles.d50
-        d50_b = compute_all(*self.SEDIMENT_B).percentiles.d50
-        d50_c = compute_all(*self.SEDIMENT_C).percentiles.d50
-        d50_d = compute_all(*self.SEDIMENT_D).percentiles.d50
+        d50_a = compute_all(*self.SEDIMENT_A).percentiles.p50
+        d50_b = compute_all(*self.SEDIMENT_B).percentiles.p50
+        d50_c = compute_all(*self.SEDIMENT_C).percentiles.p50
+        d50_d = compute_all(*self.SEDIMENT_D).percentiles.p50
         assert d50_a > d50_b > d50_c > d50_d
 
 
@@ -818,7 +818,7 @@ class TestValidation:
 
 
 class TestPercentilesProperties:
-    """Percentiles' derived d10/d50/d90 convenience properties.
+    """Percentiles' derived spread properties.
 
     Attributes:
         p: A Percentiles instance with distinct p5..p95 values, from setup_method.
@@ -838,15 +838,6 @@ class TestPercentilesProperties:
             p90=8.0,
             p95=9.0,
         )
-
-    def test_d10(self):
-        assert self.p.d10 == pytest.approx(2.0)
-
-    def test_d50(self):
-        assert self.p.d50 == pytest.approx(5.0)
-
-    def test_d90(self):
-        assert self.p.d90 == pytest.approx(8.0)
 
     def test_d90_d10_ratio(self):
         assert self.p.d90_d10 == pytest.approx(8.0 / 2.0)

@@ -2,10 +2,9 @@
 kurtosis, and Wentworth grade names.
 
 Four classification schemes are provided — see ``ClassificationScheme`` for
-what each one controls. Use ``Classifier(scheme)`` for a single object with
-all classification methods for that scheme; the standalone ``classify_*``
-functions below remain for backward compatibility. Every function returns
-``None`` for a NaN statistic, which has no class.
+what each one controls. ``Classifier(scheme)`` holds all classification
+methods for that scheme. Every method returns ``None`` for a NaN statistic,
+which has no class.
 """
 
 from __future__ import annotations
@@ -113,90 +112,3 @@ class Classifier:
     def sorting_class_names(self) -> list[str]:
         """Ordered list of sorting class names (finest → coarsest)."""
         return _core.sorting_class_names(self.scheme.name)
-
-
-# ---------------------------------------------------------------------------
-# Standalone functions — kept for backward compatibility and direct use
-# ---------------------------------------------------------------------------
-
-
-def classify_mean_wentworth_phi(
-    mean_phi: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str | None:
-    """Wentworth (or ISO 14688) grade name for a mean grain size in phi units."""
-    return _core.classify("mean_wentworth_phi", mean_phi, scheme.name)
-
-
-def classify_mean_wentworth_um(
-    mean_um: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str | None:
-    """Wentworth (or ISO 14688) grade name for a mean grain size in µm."""
-    return _core.classify("mean_wentworth_um", mean_um, scheme.name)
-
-
-def classify_sorting_fw_log(
-    std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str | None:
-    """Sorting class name for a Folk & Ward logarithmic (phi) standard deviation."""
-    return _core.classify("sorting_fw_log", std, scheme.name)
-
-
-def classify_skewness_fw_log(skewness: float) -> str | None:
-    """Skewness class name for a Folk & Ward logarithmic (phi) skewness value."""
-    return _core.classify("skewness_fw_log", skewness, ClassificationScheme.GRADISTAT.name)
-
-
-def classify_kurtosis_fw_log(kurtosis: float) -> str | None:
-    """Kurtosis class name for a Folk & Ward logarithmic kurtosis value."""
-    return _core.classify("kurtosis_fw_log", kurtosis, ClassificationScheme.GRADISTAT.name)
-
-
-def classify_sorting_fw_geo(
-    std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str | None:
-    """Sorting class name for a Folk & Ward geometric standard deviation."""
-    return _core.classify("sorting_fw_geo", std, scheme.name)
-
-
-def classify_skewness_fw_geo(skewness: float) -> str | None:
-    """Skewness class name for a Folk & Ward geometric skewness value."""
-    return _core.classify("skewness_fw_geo", skewness, ClassificationScheme.GRADISTAT.name)
-
-
-def classify_kurtosis_fw_geo(kurtosis: float) -> str | None:
-    """Kurtosis class name for a Folk & Ward geometric kurtosis value."""
-    return _core.classify("kurtosis_fw_geo", kurtosis, ClassificationScheme.GRADISTAT.name)
-
-
-def classify_sorting_moments_geo(
-    std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str | None:
-    """Sorting class name for a geometric-moments standard deviation."""
-    return _core.classify("sorting_moments_geo", std, scheme.name)
-
-
-def classify_skewness_moments_geo(skewness: float) -> str | None:
-    """Skewness class name for a geometric-moments skewness value."""
-    return _core.classify("skewness_moments_geo", skewness, ClassificationScheme.GRADISTAT.name)
-
-
-def classify_kurtosis_moments_geo(kurtosis: float) -> str | None:
-    """Kurtosis class name for a geometric-moments kurtosis value."""
-    return _core.classify("kurtosis_moments_geo", kurtosis, ClassificationScheme.GRADISTAT.name)
-
-
-def classify_sorting_moments_log(
-    std: float, scheme: ClassificationScheme = ClassificationScheme.GRADISTAT
-) -> str | None:
-    """Sorting class name for a logarithmic-moments standard deviation."""
-    return _core.classify("sorting_moments_log", std, scheme.name)
-
-
-def classify_skewness_moments_log(skewness: float) -> str | None:
-    """Skewness class name for a logarithmic-moments skewness value."""
-    return _core.classify("skewness_moments_log", skewness, ClassificationScheme.GRADISTAT.name)
-
-
-def classify_kurtosis_moments_log(kurtosis: float) -> str | None:
-    """Kurtosis class name for a logarithmic-moments kurtosis value."""
-    return _core.classify("kurtosis_moments_log", kurtosis, ClassificationScheme.GRADISTAT.name)

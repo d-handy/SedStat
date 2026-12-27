@@ -42,18 +42,6 @@ class Percentiles:
     p95: float
 
     @property
-    def d10(self) -> float:
-        return self.p10
-
-    @property
-    def d50(self) -> float:
-        return self.p50
-
-    @property
-    def d90(self) -> float:
-        return self.p90
-
-    @property
     def d90_d10(self) -> float:
         """D90/D10 ratio — a coarse/fine spread indicator."""
         return self.p90 / self.p10
@@ -167,7 +155,7 @@ class GrainSizeResult:
             "fw_geo_std": self.folk_ward_geo.std,
             "fw_geo_skewness": self.folk_ward_geo.skewness,
             "fw_geo_kurtosis": self.folk_ward_geo.kurtosis,
-            # Percentiles (full set + d10/d50/d90 aliases for backward compat)
+            # Percentiles
             "p5_um": self.percentiles.p5,
             "p10_um": self.percentiles.p10,
             "p16_um": self.percentiles.p16,
@@ -177,9 +165,6 @@ class GrainSizeResult:
             "p84_um": self.percentiles.p84,
             "p90_um": self.percentiles.p90,
             "p95_um": self.percentiles.p95,
-            "d10_um": self.percentiles.p10,
-            "d50_um": self.percentiles.p50,
-            "d90_um": self.percentiles.p90,
             "d90_d10": self.percentiles.d90_d10,
             "d90_minus_d10": self.percentiles.d90_minus_d10,
             "d75_d25": self.percentiles.d75_d25,
