@@ -5,10 +5,9 @@ them and holds the result dataclasses. Works with a bare
 ``pip install sedstat`` (no extras).
 
 Individual method functions (``moments_arithmetic``, ``folk_ward_logarithmic``,
-...) and the many ``classify_*`` backward-compatibility functions are kept in
-their own submodules (``sedstat.core.statistics``,
-``sedstat.core.classification``) for advanced use; this module re-exports
-only the entry points most callers need for a normal analysis workflow.
+...) are kept in ``sedstat.core.statistics`` for advanced use; this module
+re-exports only the entry points most callers need for a normal analysis
+workflow.
 """
 
 from __future__ import annotations

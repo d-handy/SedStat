@@ -104,12 +104,12 @@ not on how it was produced.
   # BAD — filler opener, restates the name, Args duplicates the type hint,
   # a Raises for an exception the function never raises, a boilerplate
   # Example that shows nothing the signature didn't already say.
-  def classify_skewness_fw_log(skewness: float) -> str:
+  def skewness_fw_log(self, sk: float) -> str:
       """
-      This function is used to classify the skewness of a distribution.
+      This method is used to classify the skewness of a distribution.
 
       Args:
-          skewness (float): The skewness value to classify.
+          sk (float): The skewness value to classify.
 
       Returns:
           str: The skewness classification as a string.
@@ -118,13 +118,13 @@ not on how it was produced.
           ValueError: If the skewness value is invalid.
 
       Example:
-          >>> classify_skewness_fw_log(0.05)
+          >>> Classifier().skewness_fw_log(0.05)
           'Symmetrical'
       """
 
 
-  # GOOD — what's actually in the codebase.
-  def classify_skewness_fw_log(skewness: float) -> str | None:
+  # GOOD — what's actually in the codebase (Classifier.skewness_fw_log).
+  def skewness_fw_log(self, sk: float) -> str | None:
       """Skewness class name for a Folk & Ward logarithmic (phi) skewness value."""
   ```
 

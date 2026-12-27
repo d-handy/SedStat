@@ -4,24 +4,7 @@ import math
 
 import pytest
 
-from sedstat.core.classification import (
-    ClassificationScheme,
-    Classifier,
-    classify_kurtosis_fw_geo,
-    classify_kurtosis_fw_log,
-    classify_kurtosis_moments_geo,
-    classify_kurtosis_moments_log,
-    classify_mean_wentworth_phi,
-    classify_mean_wentworth_um,
-    classify_skewness_fw_geo,
-    classify_skewness_fw_log,
-    classify_skewness_moments_geo,
-    classify_skewness_moments_log,
-    classify_sorting_fw_geo,
-    classify_sorting_fw_log,
-    classify_sorting_moments_geo,
-    classify_sorting_moments_log,
-)
+from sedstat.core.classification import ClassificationScheme, Classifier
 
 
 class TestSortingFwLog:
@@ -46,13 +29,13 @@ class TestSortingFwLog:
         ],
     )
     def test_boundaries(self, std, expected):
-        """classify_sorting_fw_log() maps a std value to its expected sorting label.
+        """Classifier.sorting_fw_log() maps a std value to its expected sorting label.
 
         Args:
             std: Folk & Ward logarithmic (phi) standard deviation to classify.
-            expected: The sorting class label classify_sorting_fw_log() must return.
+            expected: The sorting class label Classifier.sorting_fw_log() must return.
         """
-        assert classify_sorting_fw_log(std) == expected
+        assert Classifier().sorting_fw_log(std) == expected
 
 
 class TestSortingFwGeo:
@@ -76,13 +59,13 @@ class TestSortingFwGeo:
         ],
     )
     def test_boundaries(self, std, expected):
-        """classify_sorting_fw_geo() maps a std value to its expected sorting label.
+        """Classifier.sorting_fw_geo() maps a std value to its expected sorting label.
 
         Args:
             std: Folk & Ward geometric std (dimensionless ratio) to classify.
-            expected: The sorting class label classify_sorting_fw_geo() must return.
+            expected: The sorting class label Classifier.sorting_fw_geo() must return.
         """
-        assert classify_sorting_fw_geo(std) == expected
+        assert Classifier().sorting_fw_geo(std) == expected
 
 
 class TestSkewnessFwLog:
@@ -104,13 +87,13 @@ class TestSkewnessFwLog:
         ],
     )
     def test_boundaries(self, sk, expected):
-        """classify_skewness_fw_log() maps a skewness value to its expected label.
+        """Classifier.skewness_fw_log() maps a skewness value to its expected label.
 
         Args:
             sk: Folk & Ward logarithmic (phi) skewness to classify.
-            expected: The skewness class label classify_skewness_fw_log() must return.
+            expected: The skewness class label Classifier.skewness_fw_log() must return.
         """
-        assert classify_skewness_fw_log(sk) == expected
+        assert Classifier().skewness_fw_log(sk) == expected
 
 
 class TestKurtosisFwLog:
@@ -133,13 +116,13 @@ class TestKurtosisFwLog:
         ],
     )
     def test_boundaries(self, k, expected):
-        """classify_kurtosis_fw_log() maps a kurtosis value to its expected label.
+        """Classifier.kurtosis_fw_log() maps a kurtosis value to its expected label.
 
         Args:
             k: Folk & Ward logarithmic (phi) kurtosis to classify.
-            expected: The kurtosis class label classify_kurtosis_fw_log() must return.
+            expected: The kurtosis class label Classifier.kurtosis_fw_log() must return.
         """
-        assert classify_kurtosis_fw_log(k) == expected
+        assert Classifier().kurtosis_fw_log(k) == expected
 
 
 class TestWentworthPhi:
@@ -158,13 +141,13 @@ class TestWentworthPhi:
         ],
     )
     def test_classification(self, phi, expected):
-        """classify_mean_wentworth_phi() maps a phi value to its expected Wentworth grade.
+        """Classifier.mean_wentworth_phi() maps a phi value to its expected Wentworth grade.
 
         Args:
             phi: Mean grain size in phi units to classify.
-            expected: The Wentworth grade name classify_mean_wentworth_phi() must return.
+            expected: The Wentworth grade name Classifier.mean_wentworth_phi() must return.
         """
-        assert classify_mean_wentworth_phi(phi) == expected
+        assert Classifier().mean_wentworth_phi(phi) == expected
 
 
 class TestWentworthUm:
@@ -182,13 +165,13 @@ class TestWentworthUm:
         ],
     )
     def test_classification(self, um, expected):
-        """classify_mean_wentworth_um() maps a µm value to its expected Wentworth grade.
+        """Classifier.mean_wentworth_um() maps a µm value to its expected Wentworth grade.
 
         Args:
             um: Mean grain size in µm to classify.
-            expected: The Wentworth grade name classify_mean_wentworth_um() must return.
+            expected: The Wentworth grade name Classifier.mean_wentworth_um() must return.
         """
-        assert classify_mean_wentworth_um(um) == expected
+        assert Classifier().mean_wentworth_um(um) == expected
 
 
 class TestISO14688WentworthPhi:
@@ -214,21 +197,20 @@ class TestISO14688WentworthPhi:
         ],
     )
     def test_classification(self, phi, expected):
-        """classify_mean_wentworth_phi(ISO14688) maps a phi value to its expected ISO grade.
+        """Classifier(ISO14688).mean_wentworth_phi() maps a phi value to its expected ISO grade.
 
         Args:
             phi: Mean grain size in phi units to classify.
             expected: The ISO 14688-1 grade name that must be returned.
         """
-        assert classify_mean_wentworth_phi(phi, ClassificationScheme.ISO14688) == expected
+        assert Classifier(ClassificationScheme.ISO14688).mean_wentworth_phi(phi) == expected
 
     def test_default_scheme_still_uses_wentworth(self):
-        """The default scheme argument still resolves to Wentworth, not ISO14688.
+        """The default scheme uses Wentworth, not ISO14688.
 
-        -1.5 phi is "Granule" under Wentworth but "Fine Gravel" under ISO —
-        confirms the default argument didn't change existing behaviour.
+        -1.5 phi is "Granule" under Wentworth but "Fine Gravel" under ISO.
         """
-        assert classify_mean_wentworth_phi(-1.5) == "Granule"
+        assert Classifier().mean_wentworth_phi(-1.5) == "Granule"
 
 
 class TestISO14688WentworthUm:
@@ -247,16 +229,16 @@ class TestISO14688WentworthUm:
         ],
     )
     def test_classification(self, um, expected):
-        """classify_mean_wentworth_um(ISO14688) maps a µm value to its expected ISO grade.
+        """Classifier(ISO14688).mean_wentworth_um() maps a µm value to its expected ISO grade.
 
         Args:
             um: Mean grain size in µm to classify.
             expected: The ISO 14688-1 grade name that must be returned.
         """
-        assert classify_mean_wentworth_um(um, ClassificationScheme.ISO14688) == expected
+        assert Classifier(ClassificationScheme.ISO14688).mean_wentworth_um(um) == expected
 
     def test_default_scheme_still_uses_wentworth(self):
-        assert classify_mean_wentworth_um(100_000.0) == "Very Small Boulder"
+        assert Classifier().mean_wentworth_um(100_000.0) == "Very Small Boulder"
 
 
 class TestISO14688Classifier:
@@ -281,79 +263,74 @@ class TestISO14688Classifier:
 
 
 # ---------------------------------------------------------------------------
-# Standalone geometric/moments wrapper functions (backward-compat API) —
-# each simply delegates to the GRADISTAT scheme, exercised with one value
-# from each threshold band.
+# Geometric and moments methods under the GRADISTAT scheme, one value from
+# a threshold band each.
 # ---------------------------------------------------------------------------
 
 
-class TestStandaloneGeometricAndMomentsWrappers:
-    """Standalone geometric/moments classify_* wrappers delegate to the GRADISTAT scheme."""
+class TestGeometricAndMomentsMethods:
+    """Classifier's geometric and moments methods under the GRADISTAT scheme."""
 
     def test_skewness_fw_geo(self):
-        assert classify_skewness_fw_geo(-0.5) == "Very Fine Skewed"
-        assert classify_skewness_fw_geo(0.0) == "Symmetrical"
+        assert Classifier().skewness_fw_geo(-0.5) == "Very Fine Skewed"
+        assert Classifier().skewness_fw_geo(0.0) == "Symmetrical"
 
     def test_kurtosis_fw_geo(self):
-        assert classify_kurtosis_fw_geo(0.5) == "Very Platykurtic"
+        assert Classifier().kurtosis_fw_geo(0.5) == "Very Platykurtic"
 
     def test_sorting_moments_geo(self):
-        assert classify_sorting_moments_geo(1.0) == "Very Well Sorted"
+        assert Classifier().sorting_moments_geo(1.0) == "Very Well Sorted"
 
     def test_skewness_moments_geo(self):
-        assert classify_skewness_moments_geo(-2.0) == "Very Fine Skewed"
+        assert Classifier().skewness_moments_geo(-2.0) == "Very Fine Skewed"
 
     def test_kurtosis_moments_geo(self):
-        assert classify_kurtosis_moments_geo(1.0) == "Very Platykurtic"
+        assert Classifier().kurtosis_moments_geo(1.0) == "Very Platykurtic"
 
     def test_sorting_moments_log(self):
-        assert classify_sorting_moments_log(0.30) == "Very Well Sorted"
+        assert Classifier().sorting_moments_log(0.30) == "Very Well Sorted"
 
     def test_skewness_moments_log(self):
-        assert classify_skewness_moments_log(0.0) == "Symmetrical"
+        assert Classifier().skewness_moments_log(0.0) == "Symmetrical"
 
     def test_kurtosis_moments_log(self):
-        assert classify_kurtosis_moments_log(1.0) == "Very Platykurtic"
+        assert Classifier().kurtosis_moments_log(1.0) == "Very Platykurtic"
 
 
-class TestStandaloneSortingFunctionsAcceptScheme:
-    """The four sorting wrappers take an optional scheme override.
-
-    Bug fix: they used to hardcode GRADISTAT unconditionally, even though
-    sorting thresholds genuinely differ for FOLK_WARD_1957 — so it was
-    impossible to get correct sorting labels for that scheme through these
-    functions. The default stays GRADISTAT for backward compatibility.
-    """
+class TestSortingDependsOnScheme:
+    """The sorting thresholds differ between GRADISTAT and FOLK_WARD_1957."""
 
     def test_sorting_fw_log_default_is_gradistat(self):
-        assert classify_sorting_fw_log(0.30) == "Very Well Sorted"
+        assert Classifier().sorting_fw_log(0.30) == "Very Well Sorted"
 
     def test_sorting_fw_log_folk_ward_1957(self):
-        assert classify_sorting_fw_log(0.30, ClassificationScheme.FOLK_WARD_1957) == "Well Sorted"
+        assert Classifier(ClassificationScheme.FOLK_WARD_1957).sorting_fw_log(0.30) == "Well Sorted"
 
     def test_sorting_fw_geo_folk_ward_1957(self):
-        assert classify_sorting_fw_geo(1.20, ClassificationScheme.FOLK_WARD_1957) == "Well Sorted"
+        assert Classifier(ClassificationScheme.FOLK_WARD_1957).sorting_fw_geo(1.20) == "Well Sorted"
 
     def test_sorting_moments_geo_folk_ward_1957(self):
         assert (
-            classify_sorting_moments_geo(1.20, ClassificationScheme.FOLK_WARD_1957) == "Well Sorted"
+            Classifier(ClassificationScheme.FOLK_WARD_1957).sorting_moments_geo(1.20)
+            == "Well Sorted"
         )
 
     def test_sorting_moments_log_folk_ward_1957(self):
         assert (
-            classify_sorting_moments_log(0.30, ClassificationScheme.FOLK_WARD_1957) == "Well Sorted"
+            Classifier(ClassificationScheme.FOLK_WARD_1957).sorting_moments_log(0.30)
+            == "Well Sorted"
         )
 
 
 # ---------------------------------------------------------------------------
 # Internal skewness/kurtosis threshold functions used by the moments
 # methods — cover the remaining Coarse/Very-Coarse and Leptokurtic/
-# Very-Leptokurtic branches not reached by the wrapper smoke tests above.
+# Very-Leptokurtic branches not reached by the tests above.
 # ---------------------------------------------------------------------------
 
 
 class TestMomentsLogSkewnessBoundaries:
-    """classify_skewness_moments_log() threshold boundaries, including the Coarse bands."""
+    """Classifier.skewness_moments_log() threshold boundaries, including the Coarse bands."""
 
     @pytest.mark.parametrize(
         "sk, expected",
@@ -370,17 +347,17 @@ class TestMomentsLogSkewnessBoundaries:
         ],
     )
     def test_boundaries(self, sk, expected):
-        """classify_skewness_moments_log() maps a skewness value to its expected label.
+        """Classifier.skewness_moments_log() maps a skewness value to its expected label.
 
         Args:
             sk: Moments-method logarithmic skewness to classify.
-            expected: The skewness class label classify_skewness_moments_log() must return.
+            expected: The skewness class label Classifier.skewness_moments_log() must return.
         """
-        assert classify_skewness_moments_log(sk) == expected
+        assert Classifier().skewness_moments_log(sk) == expected
 
 
 class TestMomentsGeoSkewnessBoundaries:
-    """classify_skewness_moments_geo() threshold boundaries, including the Coarse bands."""
+    """Classifier.skewness_moments_geo() threshold boundaries, including the Coarse bands."""
 
     @pytest.mark.parametrize(
         "sk, expected",
@@ -398,17 +375,17 @@ class TestMomentsGeoSkewnessBoundaries:
         ],
     )
     def test_boundaries(self, sk, expected):
-        """classify_skewness_moments_geo() maps a skewness value to its expected label.
+        """Classifier.skewness_moments_geo() maps a skewness value to its expected label.
 
         Args:
             sk: Moments-method geometric skewness to classify.
-            expected: The skewness class label classify_skewness_moments_geo() must return.
+            expected: The skewness class label Classifier.skewness_moments_geo() must return.
         """
-        assert classify_skewness_moments_geo(sk) == expected
+        assert Classifier().skewness_moments_geo(sk) == expected
 
 
 class TestFwGeoSkewnessBoundaries:
-    """classify_skewness_fw_geo() threshold boundaries, including the Coarse bands."""
+    """Classifier.skewness_fw_geo() threshold boundaries, including the Coarse bands."""
 
     @pytest.mark.parametrize(
         "sk, expected",
@@ -424,17 +401,17 @@ class TestFwGeoSkewnessBoundaries:
         ],
     )
     def test_boundaries(self, sk, expected):
-        """classify_skewness_fw_geo() maps a skewness value to its expected label.
+        """Classifier.skewness_fw_geo() maps a skewness value to its expected label.
 
         Args:
             sk: Folk & Ward geometric skewness to classify.
-            expected: The skewness class label classify_skewness_fw_geo() must return.
+            expected: The skewness class label Classifier.skewness_fw_geo() must return.
         """
-        assert classify_skewness_fw_geo(sk) == expected
+        assert Classifier().skewness_fw_geo(sk) == expected
 
 
 class TestMomentsKurtosisBoundaries:
-    """classify_kurtosis_moments_log() threshold boundaries, including the Leptokurtic bands."""
+    """Classifier.kurtosis_moments_log() threshold boundaries, including the Leptokurtic bands."""
 
     @pytest.mark.parametrize(
         "k, expected",
@@ -451,13 +428,13 @@ class TestMomentsKurtosisBoundaries:
         ],
     )
     def test_boundaries(self, k, expected):
-        """classify_kurtosis_moments_log() maps a kurtosis value to its expected label.
+        """Classifier.kurtosis_moments_log() maps a kurtosis value to its expected label.
 
         Args:
             k: Moments-method logarithmic kurtosis to classify.
-            expected: The kurtosis class label classify_kurtosis_moments_log() must return.
+            expected: The kurtosis class label Classifier.kurtosis_moments_log() must return.
         """
-        assert classify_kurtosis_moments_log(k) == expected
+        assert Classifier().kurtosis_moments_log(k) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -485,20 +462,6 @@ class TestClassifier:
 
 _CLF = Classifier()
 _ALL_CLASSIFIERS = [
-    classify_mean_wentworth_phi,
-    classify_mean_wentworth_um,
-    classify_sorting_fw_log,
-    classify_skewness_fw_log,
-    classify_kurtosis_fw_log,
-    classify_sorting_fw_geo,
-    classify_skewness_fw_geo,
-    classify_kurtosis_fw_geo,
-    classify_sorting_moments_geo,
-    classify_skewness_moments_geo,
-    classify_kurtosis_moments_geo,
-    classify_sorting_moments_log,
-    classify_skewness_moments_log,
-    classify_kurtosis_moments_log,
     _CLF.mean_wentworth_phi,
     _CLF.mean_wentworth_um,
     _CLF.sorting_fw_log,

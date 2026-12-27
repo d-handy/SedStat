@@ -230,7 +230,7 @@ def compute_all(
         >>> classes_um = [63.0, 125.0, 250.0, 500.0, 1000.0]
         >>> values = [10.0, 25.0, 35.0, 20.0, 10.0]
         >>> result = compute_all(classes_um, values)
-        >>> round(result.percentiles.d50, 1)
+        >>> round(result.percentiles.p50, 1)
         168.2
     """
     classes_arr: np.ndarray = np.asarray(classes_um, dtype=float)

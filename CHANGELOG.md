@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The standalone `classify_*` functions; use the `Classifier` method of the
+  same name without the prefix, e.g. `Classifier(scheme).sorting_fw_log(std)`.
+  `Percentiles.d10`, `d50` and `d90` and the `d10_um`, `d50_um` and `d90_um`
+  entries of `to_dict()`; use `p10`, `p50` and `p90` (#69)
 - scipy as a dependency. `detect_modes` finds the peaks in the Rust
   extension (#26)
 - The planned desktop application: the `gui` extra, the `sedstat` command,
