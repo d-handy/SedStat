@@ -45,7 +45,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked --extra plot --dev
       # Test files of finished modules only. Add a module's test file here
-      # in the same pull request that adds the module.
+      # and in release.yml in the same pull request that adds the module.
       - run: >-
           uv run pytest -q
           tests/test_statistics.py
