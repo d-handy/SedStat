@@ -1,6 +1,7 @@
 [project]
 name = "sedstat"
-version = "0.1.0"
+# Set in Cargo.toml, [workspace.package].
+dynamic = ["version"]
 description = "Grain size distribution analysis for laser granulometer and sieve/pipette lab data"
 readme = "README.md"
 requires-python = ">=3.11"

@@ -331,3 +331,8 @@ here imports Qt.
 ### Releases
 
 There is no fixed release cadence.
+
+The version is set once, under `[workspace.package]` in `Cargo.toml`;
+`pyproject.toml` reads it from there. Cargo writes a pre-release as
+`0.1.0-alpha.1`, which becomes `0.1.0a1` in the Python package. After
+changing it, run `cargo update --workspace` so that `Cargo.lock` follows.
