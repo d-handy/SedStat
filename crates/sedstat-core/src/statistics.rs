@@ -39,6 +39,14 @@ pub enum StatisticsError {
     },
     NotIncreasing,
     NotPositive,
+    FinestLowerInvalid {
+        value: f64,
+    },
+    FinestLowerNotBelow {
+        value: f64,
+        upper: f64,
+    },
+    FinestLowerWithBoundaries,
 }
 
 impl fmt::Display for StatisticsError {
@@ -80,6 +88,21 @@ impl fmt::Display for StatisticsError {
                 "classes_um must be strictly positive; grain size in µm cannot be \
                  zero or negative. Use a small positive lower bound (e.g. 0.01) \
                  instead of 0 for an open-ended finest class."
+            ),
+            Self::FinestLowerInvalid { value } => write!(
+                f,
+                "finest_lower_um must be finite and positive; found {value:?}."
+            ),
+            Self::FinestLowerNotBelow { value, upper } => write!(
+                f,
+                "finest_lower_um ({value}) must be below the upper bound of the \
+                 finest class ({upper})."
+            ),
+            Self::FinestLowerWithBoundaries => write!(
+                f,
+                "finest_lower_um cannot be combined with len(values)+1 class \
+                 boundaries; classes_um[0] already is the lower boundary of the \
+                 finest class."
             ),
         }
     }
@@ -312,6 +335,12 @@ pub struct Statistics {
     pub folk_ward_geo: FolkWardStats,
     pub percentiles: Percentiles,
     pub fractions: Fractions,
+    /// Lower boundary in µm of the finest class.
+    pub finest_lower_um: f64,
+    /// Whether `finest_lower_um` comes from the default rule of
+    /// [`compute_all`] while the finest class holds material, so that the
+    /// statistics depend on it.
+    pub finest_lower_assumed: bool,
     /// Textural class names under the requested scheme, keyed as in
     /// `GrainSizeResult.descriptions`; `None` where the statistic is NaN.
     pub descriptions: Vec<(&'static str, Option<&'static str>)>,
@@ -362,21 +391,49 @@ fn normalised(classes_um: &[f64], values: &[f64]) -> Result<Vec<f64>, Statistics
     Ok(values.iter().map(|&v| v / total * 100.0).collect())
 }
 
+fn check_finest_lower(
+    classes_um: &[f64],
+    n: usize,
+    finest_lower_um: Option<f64>,
+) -> Result<(), StatisticsError> {
+    let Some(value) = finest_lower_um else {
+        return Ok(());
+    };
+    if classes_um.len() == n + 1 {
+        return Err(StatisticsError::FinestLowerWithBoundaries);
+    }
+    if !value.is_finite() || value <= 0.0 {
+        return Err(StatisticsError::FinestLowerInvalid { value });
+    }
+    if value >= classes_um[0] {
+        return Err(StatisticsError::FinestLowerNotBelow {
+            value,
+            upper: classes_um[0],
+        });
+    }
+    Ok(())
+}
+
 /// Lower and upper boundary in µm of each of the `n` classes.
 ///
 /// `classes_um` holds either `n + 1` boundaries or `n` upper bounds. With
-/// upper bounds only, the first class is assumed to have the width ratio of
-/// the second; a single class is taken as one phi unit wide (lower bound
-/// half the upper), as for one sieve plus the pan.
-fn class_bounds_um(classes_um: &[f64], n: usize) -> (Vec<f64>, Vec<f64>) {
+/// upper bounds only, the lower boundary of the first class is
+/// `finest_lower_um` if given. Otherwise the first class is assumed to have
+/// the width ratio of the second, and a single class is taken as one phi
+/// unit wide (lower bound half the upper), as for one sieve plus the pan.
+fn class_bounds_um(
+    classes_um: &[f64],
+    n: usize,
+    finest_lower_um: Option<f64>,
+) -> (Vec<f64>, Vec<f64>) {
     if classes_um.len() == n + 1 {
         return (classes_um[..n].to_vec(), classes_um[1..].to_vec());
     }
     let upper = classes_um.to_vec();
-    let first_lower = if upper.len() < 2 {
-        upper[0] / 2.0
-    } else {
-        upper[0] * upper[0] / upper[1]
+    let first_lower = match finest_lower_um {
+        Some(value) => value,
+        None if upper.len() < 2 => upper[0] / 2.0,
+        None => upper[0] * upper[0] / upper[1],
     };
     let mut lower = Vec::with_capacity(n);
     lower.push(first_lower);
@@ -423,15 +480,18 @@ fn anchored_curve(lower: &[f64], upper: &[f64], values: &[f64]) -> (Vec<f64>, Ve
 
 /// Grain diameter in µm at percentile `pct` (0–100) of a distribution.
 ///
-/// Takes the same `classes_um` and `values` as [`compute_all`], validates and
-/// normalises them, and is not limited to the fixed P5–P95 set.
+/// Takes the same `classes_um`, `values` and `finest_lower_um` as
+/// [`compute_all`], validates and normalises them, and is not limited to the
+/// fixed P5–P95 set.
 pub fn compute_percentile(
     classes_um: &[f64],
     values: &[f64],
     pct: f64,
+    finest_lower_um: Option<f64>,
 ) -> Result<f64, StatisticsError> {
     let values = normalised(classes_um, values)?;
-    let (lower, upper) = class_bounds_um(classes_um, values.len());
+    check_finest_lower(classes_um, values.len(), finest_lower_um)?;
+    let (lower, upper) = class_bounds_um(classes_um, values.len(), finest_lower_um);
     let (cumul, um) = anchored_curve(&lower, &upper, &values);
     Ok(percentiles::compute_percentile(&cumul, &um, pct)?)
 }
@@ -473,13 +533,19 @@ fn descriptions(
 /// `classes_um` holds `n + 1` increasing class boundaries or `n` upper
 /// bounds in µm; `values` holds `n` percentages summing to 100 ± 10.
 /// `scheme` sets the silt/sand boundary of the fractions and the class names.
+///
+/// With upper bounds only, `finest_lower_um` sets the lower boundary of the
+/// finest class. Without it, the boundary is assumed as in
+/// `class_bounds_um`, and fractions with a limit inside that class are NaN.
 pub fn compute_all(
     classes_um: &[f64],
     values: &[f64],
     scheme: Scheme,
+    finest_lower_um: Option<f64>,
 ) -> Result<Statistics, StatisticsError> {
     let values = normalised(classes_um, values)?;
-    let (lower, upper) = class_bounds_um(classes_um, values.len());
+    check_finest_lower(classes_um, values.len(), finest_lower_um)?;
+    let (lower, upper) = class_bounds_um(classes_um, values.len(), finest_lower_um);
     let mid_um: Vec<f64> = lower
         .iter()
         .zip(&upper)
@@ -499,9 +565,10 @@ pub fn compute_all(
     let logarithmic = moments_logarithmic(&mid_phi, &values)?;
     let folk_ward_log = folk_ward_logarithmic(&cumul, &phi_curve)?;
     let folk_ward_geo = folk_ward_geometric(&cumul, &um)?;
-    // The lower boundary of the finest class is real only if it was given or
-    // the curve starts above an empty class; otherwise it is assumed.
-    let start_known = classes_um.len() == values.len() + 1 || values[0] <= 0.0;
+    // The lower boundary of the finest class is known if it was given, or
+    // irrelevant if that class is empty; otherwise it is assumed.
+    let start_known =
+        classes_um.len() == values.len() + 1 || finest_lower_um.is_some() || values[0] <= 0.0;
     let fractions =
         fractions::fractions_from_curve(&cumul, &um, start_known, scheme.silt_sand_boundary());
     Ok(Statistics {
@@ -519,6 +586,8 @@ pub fn compute_all(
         folk_ward_geo,
         percentiles: percentiles::compute_percentiles(&cumul, &um)?,
         fractions,
+        finest_lower_um: lower[0],
+        finest_lower_assumed: !start_known,
         values,
     })
 }
@@ -655,7 +724,7 @@ mod tests {
     }
 
     fn midpoints_um(classes_um: &[f64], n: usize) -> Vec<f64> {
-        let (lower, upper) = class_bounds_um(classes_um, n);
+        let (lower, upper) = class_bounds_um(classes_um, n, None);
         lower
             .iter()
             .zip(&upper)
@@ -683,7 +752,7 @@ mod tests {
             (mid[0] - (125.0f64 * 250.0).sqrt()).abs() < 1e-10,
             "{mid:?}"
         );
-        let s = compute_all(&[250.0], &[100.0], Scheme::Gradistat).unwrap();
+        let s = compute_all(&[250.0], &[100.0], Scheme::Gradistat, None).unwrap();
         assert!(s.folk_ward_geo.mean.is_finite(), "{s:?}");
     }
 
@@ -705,22 +774,22 @@ mod tests {
     fn compute_percentile_uses_the_anchored_curve() {
         let classes = [63.0, 125.0, 250.0, 500.0, 1000.0];
         let values = [15.0, 25.0, 30.0, 20.0, 10.0];
-        let (lower, upper) = class_bounds_um(&classes, values.len());
+        let (lower, upper) = class_bounds_um(&classes, values.len(), None);
         let (cumul, um) = anchored_curve(&lower, &upper, &values);
         assert_eq!(
-            compute_percentile(&classes, &values, 42.0).unwrap(),
+            compute_percentile(&classes, &values, 42.0, None).unwrap(),
             percentiles::compute_percentile(&cumul, &um, 42.0).unwrap()
         );
     }
 
     #[test]
     fn compute_all_normalises_to_100() {
-        let s = compute_all(&[0.5, 1.0, 2.0], &[39.0, 60.0], Scheme::Gradistat).unwrap();
+        let s = compute_all(&[0.5, 1.0, 2.0], &[39.0, 60.0], Scheme::Gradistat, None).unwrap();
         let total: f64 = s.values.iter().sum();
         assert!((total - 100.0).abs() < 1e-12, "{:?}", s.values);
         assert_eq!(
             s.percentiles,
-            compute_all(&[0.5, 1.0, 2.0], &s.values, Scheme::Gradistat)
+            compute_all(&[0.5, 1.0, 2.0], &s.values, Scheme::Gradistat, None)
                 .unwrap()
                 .percentiles
         );
@@ -748,13 +817,13 @@ mod tests {
         ];
         for (classes, values, err) in cases {
             assert_eq!(
-                compute_all(classes, values, Scheme::Gradistat),
+                compute_all(classes, values, Scheme::Gradistat, None),
                 Err(err.clone()),
                 "{classes:?}"
             );
-            assert_eq!(compute_percentile(classes, values, 50.0), Err(err));
+            assert_eq!(compute_percentile(classes, values, 50.0, None), Err(err));
         }
-        assert!(compute_all(&[1.0, 2.0], &[40.0, 60.0], Scheme::Gradistat).is_ok());
+        assert!(compute_all(&[1.0, 2.0], &[40.0, 60.0], Scheme::Gradistat, None).is_ok());
     }
 
     #[test]
@@ -764,7 +833,7 @@ mod tests {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut v = values;
             v[2] = bad;
-            let err = compute_all(&classes, &v, Scheme::Gradistat).unwrap_err();
+            let err = compute_all(&classes, &v, Scheme::Gradistat, None).unwrap_err();
             assert!(
                 matches!(
                     err,
@@ -778,7 +847,7 @@ mod tests {
             );
             let mut c = classes;
             c[4] = bad;
-            let err = compute_percentile(&c, &values, 50.0).unwrap_err();
+            let err = compute_percentile(&c, &values, 50.0, None).unwrap_err();
             assert!(
                 matches!(
                     err,
@@ -807,6 +876,7 @@ mod tests {
             &[62.5, 125.0, 281.25, 562.5],
             &[0.0, 100.0, 0.0],
             Scheme::Gradistat,
+            None,
         )
         .unwrap();
         assert_eq!(s.geometric.std, 1.0, "{s:?}");
@@ -821,16 +891,22 @@ mod tests {
         // The example from #38: two empty coarse classes above 8 µm.
         let classes = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
         let values = [30.0, 40.0, 30.0, 0.0, 0.0];
-        assert_eq!(compute_percentile(&classes, &values, 100.0).unwrap(), 8.0);
+        assert_eq!(
+            compute_percentile(&classes, &values, 100.0, None).unwrap(),
+            8.0
+        );
         // A total that rounds up to 100.00000000000001 gives the same bound.
         let rounded_up = [30.0, 40.0, 30.000000000000014, 0.0, 0.0];
         assert_eq!(
-            compute_percentile(&classes, &rounded_up, 100.0).unwrap(),
+            compute_percentile(&classes, &rounded_up, 100.0, None).unwrap(),
             8.0
         );
         // Empty fine classes: P0 is the lower bound of the first occupied class.
         let fine_empty = [0.0, 0.0, 30.0, 40.0, 30.0];
-        assert_eq!(compute_percentile(&classes, &fine_empty, 0.0).unwrap(), 4.0);
+        assert_eq!(
+            compute_percentile(&classes, &fine_empty, 0.0, None).unwrap(),
+            4.0
+        );
     }
 
     #[test]
@@ -863,6 +939,7 @@ mod tests {
             &[63.0, 125.0, 250.0, 500.0, 1000.0],
             &[10.0, 25.0, 35.0, 20.0, 10.0],
             Scheme::Gradistat,
+            None,
         )
         .unwrap();
         let keys: Vec<&str> = s.descriptions.iter().map(|&(k, _)| k).collect();
@@ -901,8 +978,8 @@ mod tests {
         // sand under USDA's 50 µm.
         let classes = [50.0, 63.0];
         let values = [100.0];
-        let gradistat = compute_all(&classes, &values, Scheme::Gradistat).unwrap();
-        let usda = compute_all(&classes, &values, Scheme::Usda).unwrap();
+        let gradistat = compute_all(&classes, &values, Scheme::Gradistat, None).unwrap();
+        let usda = compute_all(&classes, &values, Scheme::Usda, None).unwrap();
         assert_eq!(gradistat.fractions.coarse_silt, 100.0);
         assert_eq!(usda.fractions.fine_sand, 100.0);
     }
@@ -911,9 +988,9 @@ mod tests {
     fn fractions_use_the_given_lower_boundary_only() {
         // With n + 1 boundaries the finest class has a real lower boundary
         // and is split at 2 µm; with upper bounds only it is not resolved.
-        let given = compute_all(&[1.0, 4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat).unwrap();
+        let given = compute_all(&[1.0, 4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat, None).unwrap();
         assert!((given.fractions.clay - 25.0).abs() < 1e-12);
-        let upper_only = compute_all(&[4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat).unwrap();
+        let upper_only = compute_all(&[4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat, None).unwrap();
         assert!(upper_only.fractions.clay.is_nan());
     }
 
@@ -923,9 +1000,101 @@ mod tests {
             &[62.5, 125.0, 281.25, 562.5],
             &[0.0, 100.0, 0.0],
             Scheme::Gradistat,
+            None,
         )
         .unwrap();
         let geo_skewness = s.descriptions.iter().find(|&&(k, _)| k == "geo_skewness");
         assert_eq!(geo_skewness, Some(&("geo_skewness", None)));
+    }
+
+    // The sieve example from #63: the pan holds 10 % below 63 µm.
+    const PAN_CLASSES: [f64; 3] = [63.0, 125.0, 250.0];
+    const PAN_VALUES: [f64; 3] = [10.0, 45.0, 45.0];
+
+    #[test]
+    fn finest_lower_boundary_is_assumed_without_the_parameter() {
+        let s = compute_all(&PAN_CLASSES, &PAN_VALUES, Scheme::Gradistat, None).unwrap();
+        assert!(s.finest_lower_assumed);
+        assert!((s.finest_lower_um - 63.0 * 63.0 / 125.0).abs() < 1e-12);
+        // P5 lies halfway through the pan in phi: sqrt(31.752 * 63).
+        assert!((s.percentiles.p5 - (31.752_f64 * 63.0).sqrt()).abs() < 1e-9);
+        assert!(s.fractions.clay.is_nan());
+    }
+
+    #[test]
+    fn finest_lower_um_sets_the_lower_boundary_of_the_finest_class() {
+        let assumed = compute_all(&PAN_CLASSES, &PAN_VALUES, Scheme::Gradistat, None).unwrap();
+        let s = compute_all(&PAN_CLASSES, &PAN_VALUES, Scheme::Gradistat, Some(2.0)).unwrap();
+        assert!(!s.finest_lower_assumed);
+        assert_eq!(s.finest_lower_um, 2.0);
+        assert!((s.percentiles.p5 - (2.0_f64 * 63.0).sqrt()).abs() < 1e-9);
+        assert_eq!(
+            compute_percentile(&PAN_CLASSES, &PAN_VALUES, 5.0, Some(2.0)).unwrap(),
+            s.percentiles.p5
+        );
+        // P16 and above lie outside the pan and do not change.
+        assert_eq!(s.percentiles.p16, assumed.percentiles.p16);
+        // The moments use the boundary for the midpoint of the pan.
+        assert!(s.logarithmic.mean > assumed.logarithmic.mean);
+        // A given boundary counts as known for the fractions.
+        assert_eq!(s.fractions.clay, 0.0);
+        let silt = s.fractions.fine_silt + s.fractions.medium_silt + s.fractions.coarse_silt;
+        assert!((silt - 10.0).abs() < 1e-9, "{:?}", s.fractions);
+    }
+
+    #[test]
+    fn finest_lower_is_not_assumed_when_given_or_irrelevant() {
+        let boundaries = [2.0, 63.0, 125.0, 250.0];
+        let s = compute_all(&boundaries, &PAN_VALUES, Scheme::Gradistat, None).unwrap();
+        assert!(!s.finest_lower_assumed);
+        assert_eq!(s.finest_lower_um, 2.0);
+        let empty_pan = [0.0, 50.0, 50.0];
+        let s = compute_all(&PAN_CLASSES, &empty_pan, Scheme::Gradistat, None).unwrap();
+        assert!(!s.finest_lower_assumed);
+    }
+
+    #[test]
+    fn invalid_finest_lower_um_is_rejected() {
+        use StatisticsError::*;
+        let cases: [(&[f64], f64, StatisticsError); 6] = [
+            (
+                &PAN_CLASSES,
+                f64::NAN,
+                FinestLowerInvalid { value: f64::NAN },
+            ),
+            (
+                &PAN_CLASSES,
+                f64::INFINITY,
+                FinestLowerInvalid {
+                    value: f64::INFINITY,
+                },
+            ),
+            (&PAN_CLASSES, 0.0, FinestLowerInvalid { value: 0.0 }),
+            (
+                &PAN_CLASSES,
+                63.0,
+                FinestLowerNotBelow {
+                    value: 63.0,
+                    upper: 63.0,
+                },
+            ),
+            (
+                &PAN_CLASSES,
+                100.0,
+                FinestLowerNotBelow {
+                    value: 100.0,
+                    upper: 63.0,
+                },
+            ),
+            (&[2.0, 63.0, 125.0, 250.0], 1.0, FinestLowerWithBoundaries),
+        ];
+        for (classes, value, expected) in cases {
+            let err =
+                compute_all(classes, &PAN_VALUES, Scheme::Gradistat, Some(value)).unwrap_err();
+            // NaN != NaN, so compare the messages.
+            assert_eq!(err.to_string(), expected.to_string(), "{value}");
+            let err = compute_percentile(classes, &PAN_VALUES, 50.0, Some(value)).unwrap_err();
+            assert_eq!(err.to_string(), expected.to_string(), "{value}");
+        }
     }
 }

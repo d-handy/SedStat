@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `write_sieve_pipette_template` writes an empty sieve/pipette CSV for a
   given sieve stack and set of pipette diameters, optionally with the
   settling time of each draw (#58)
+- `finest_lower_um` in `compute_all` and `compute_percentile` sets the
+  lower boundary of the finest class when only upper boundaries are given.
+  `GrainSizeResult.finest_lower_um` and `finest_lower_assumed`, also in
+  `to_dict()`, show the boundary used and whether it was assumed. A docs
+  page lists the differences from GRADISTAT v9.1, starting with how it
+  handles the pan (#63)
 
 ### Changed
 
