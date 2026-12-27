@@ -17,6 +17,7 @@ from sedstat.io.sieve_pipette import (
     resolve_sieve_pipette_distribution,
     sieve_to_distribution,
     write_sieve_pipette_csv,
+    write_sieve_pipette_template,
 )
 
 __all__ = [
@@ -31,4 +32,5 @@ __all__ = [
     "resolve_sieve_pipette_distribution",
     "sieve_to_distribution",
     "write_sieve_pipette_csv",
+    "write_sieve_pipette_template",
 ]
