@@ -56,6 +56,7 @@ jobs:
           tests/test_io_beckman_coulter.py
           tests/test_io_sieve_pipette.py
           tests/test_core_extension.py
+          tests/test_readme.py
 
   full-suite:
     name: Full suite including planned modules (informational)

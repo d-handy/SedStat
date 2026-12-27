@@ -53,19 +53,74 @@ The full `uv run pytest tests/ -q` aborts during collection:
 
 ### Python API
 
+`compute_all` takes class boundaries in µm and the percentage in each class.
+The distribution below is built in code: grain sizes are normally distributed
+in phi with a mean of 2.5 phi and a standard deviation of 1.0 phi, binned into
+quarter-phi classes from 1 to 2000 µm.
+
+```python
+import math
+from itertools import pairwise
+
+from sedstat.core import compute_all
+
+
+def finer_pct(diameter_um):
+    phi = -math.log2(diameter_um / 1000)
+    return 50 * math.erfc((phi - 2.5) / (1.0 * math.sqrt(2)))
+
+
+bounds_um = [1000 * 2 ** (-q / 4) for q in range(40, -5, -1)]
+values = [finer_pct(upper) - finer_pct(lower) for lower, upper in pairwise(bounds_um)]
+result = compute_all(bounds_um, values)
+
+fw = result.folk_ward_log
+print(f"mean      {fw.mean:.2f} phi")
+print(f"sorting   {fw.std:.2f} phi, {result.descriptions['fw_log_sorting']}")
+print(f"skewness  {fw.skewness:.2f}")
+print(f"kurtosis  {fw.kurtosis:.2f}")
+print(f"D50       {result.percentiles.p50:.1f} um")
+```
+
+```text
+mean      2.50 phi
+sorting   1.00 phi, Moderately Sorted
+skewness  0.00
+kurtosis  1.00
+D50       176.7 um
+```
+
+For a normal distribution in phi, Folk and Ward give back the mean and the
+standard deviation, a skewness of 0 and a kurtosis of 1.00. The exact D50 is
+2^-2.5 mm = 176.8 µm; interpolating between class boundaries gives 176.7 µm.
+
+`result` also carries the arithmetic, geometric, and logarithmic moment
+statistics, both Folk and Ward variants, the full percentile set, and the
+Wentworth fractions. `result.to_dict()` flattens all of it into one row.
+
+### Sieve and pipette data
+
 Sieve weights and pipette draws go in a CSV with one row each, grouped by
 sample. The pan row carries `mesh_um=0`. A pipette row gives `finer_pct`, the
-percentage of the sample finer than the draw's diameter, and either the
-diameter in `size_um` or the raw settling conditions, from which Stokes' law
-resolves one:
+cumulative percentage of the sample finer than the draw's diameter, and either
+the diameter in `size_um` or the raw settling conditions, from which Stokes'
+law resolves one. [`examples/sieve_pipette.csv`](https://github.com/d-handy/SedStat/blob/main/examples/sieve_pipette.csv)
+holds a synthetic 100 g sample, normally distributed in phi with a mean of
+5.0 phi and a standard deviation of 2.0 phi, rounded to 0.01 g and 0.01 %.
+[`examples/make_sieve_pipette.py`](https://github.com/d-handy/SedStat/blob/main/examples/make_sieve_pipette.py) writes it:
 
 ```csv
 group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3
-S1,sieve,0,6.0,,,,,,
-S1,sieve,63,20.0,,,,,,
-S1,sieve,250,50.0,,,,,,
-S1,pipette,,,2.0,2,,,,
-S1,pipette,,,5.0,20,,,,
+S1,sieve,2000,0.13,,,,,,
+S1,sieve,1000,0.49,,,,,,
+S1,sieve,500,1.65,,,,,,
+S1,sieve,250,4.41,,,,,,
+S1,sieve,125,9.18,,,,,,
+S1,sieve,63,14.79,,,,,,
+S1,sieve,0,69.35,,,,,,
+S1,pipette,,,37.38,20,,,,
+S1,pipette,,,12.4,6.3,,,,
+S1,pipette,,,2.37,2,,,,
 ```
 
 Reading it gives one record per sample, ready for `compute_all`:
@@ -74,36 +129,79 @@ Reading it gives one record per sample, ready for `compute_all`:
 from sedstat.core import compute_all
 from sedstat.io import read_sieve_pipette_csv
 
-for record in read_sieve_pipette_csv("sample.csv"):
+for record in read_sieve_pipette_csv("examples/sieve_pipette.csv"):
     result = compute_all(record.classes_um, record.values)
+    fw = result.folk_ward_log
+    fractions = result.fractions
     print(record.group_id, record.method)
-    print(f"  mean        {result.folk_ward_log.mean:.2f} phi")
-    print(f"  sorting     {result.descriptions['fw_log_sorting']}")
-    print(f"  D50         {result.percentiles.p50:.1f} um")
-    print(f"  sand/silt   {result.fractions.total_sand:.1f} / {result.fractions.total_silt:.1f} %")
+    print(f"  mean      {fw.mean:.2f} phi")
+    print(f"  sorting   {fw.std:.2f} phi, {result.descriptions['fw_log_sorting']}")
+    print(f"  D50       {result.percentiles.p50:.1f} um")
+    print(f"  sand      {fractions.total_sand:.1f} %")
+    print(f"  silt      {fractions.total_silt:.1f} %")
+    print(f"  clay      {fractions.clay:.1f} %")
 ```
 
 ```text
 S1 combined
-  mean        3.69 phi
-  sorting     Poorly Sorted
-  D50         102.1 um
-  sand/silt   76.9 / 17.2 %
+  mean      5.03 phi
+  sorting   2.06 phi, Very Poorly Sorted
+  D50       31.4 um
+  sand      30.6 %
+  silt      67.1 %
+  clay      2.4 %
 ```
 
-Laser granulometer exports are the other way in, and produce the same
-`(classes_um, values)` pair:
+The exact D50 is 31.2 µm. Whole-phi sieves resolve the distribution more
+coarsely than the quarter-phi classes above, so the sorting comes out slightly
+above 2.0. The 0.13 g left on the 2000 µm sieve has no upper class boundary
+and is left out; the percentages refer to the remaining 99.87 g.
+
+`write_sieve_pipette_template` writes an empty sheet with the same layout, to
+fill in by hand or from a lab system:
 
 ```python
+from sedstat.io import write_sieve_pipette_template
+
+write_sieve_pipette_template(
+    "samples.csv",
+    ["S1"],
+    meshes_um=[2000, 1000, 500, 250, 125, 63],
+    pipette_diameters_um=[20, 6.3, 2],
+)
+with open("samples.csv", encoding="utf-8") as fh:
+    print(fh.read(), end="")
+```
+
+```text
+group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3
+S1,sieve,2000,,,,,,,
+S1,sieve,1000,,,,,,,
+S1,sieve,500,,,,,,,
+S1,sieve,250,,,,,,,
+S1,sieve,125,,,,,,,
+S1,sieve,63,,,,,,,
+S1,sieve,0,,,,,,,
+S1,pipette,,,,20,,,,
+S1,pipette,,,,6.3,,,,
+S1,pipette,,,,2,,,,
+```
+
+With `depth_cm` and `temp_c`, the pipette rows get the settling time instead
+of the diameter.
+
+### Laser granulometer data
+
+Beckman Coulter LS exports produce the same `(classes_um, values)` pair:
+
+<!-- readme-test: skip -->
+```python
+from sedstat.core import compute_all
 from sedstat.io import read_ls_file
 
 record = read_ls_file("sample.$av")
 result = compute_all(record.classes_um, record.values)
 ```
-
-`result` also carries the arithmetic, geometric, and logarithmic moment
-statistics, both Folk and Ward variants, the full percentile set, and the
-Wentworth fractions. `result.to_dict()` flattens all of it into one row.
 
 The classification scheme is selectable: `compute_all(..., scheme=ClassificationScheme.USDA)`
 moves the silt/sand boundary to 50 µm, and `ISO14688` adds that standard's
