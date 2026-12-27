@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Classifier` and the `classify_*` functions return `None` for a NaN
   statistic instead of the last class, so `GrainSizeResult.descriptions`
   and the `desc_*` entries of `to_dict()` can be `None` (#38)
+- Pipette rows in the sieve/pipette CSV hold `finer_pct`, the cumulative
+  percentage finer than the draw's diameter, instead of `weight_g`;
+  `PipetteRow.weight_g` becomes `PipetteRow.finer_pct`. Files in the old
+  format fail at the header check. `combine_sieve_pipette` takes the sieve
+  and pipette rows, and it, `read_sieve_pipette_csv` and
+  `resolve_sieve_pipette_distribution` take a `pipette_basis` of
+  `"sample"` (default) or `"fines"`. A pipette diameter equal to the
+  finest mesh now counts as overlap (#57)
 
 ### Removed
 
@@ -33,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pipette draws were read as class weights. They are now cumulative, and
+  the material between the coarsest draw and the finest mesh gets its own
+  class instead of being added to the coarsest pipette class (#57)
 - `compute_all` and `compute_percentile` reject NaN and inf in `values` and
   `classes_um` with a message naming the argument and index; NaN in
   `classes_um` used to pass and give NaN results (#38)

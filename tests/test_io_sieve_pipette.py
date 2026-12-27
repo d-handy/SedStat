@@ -22,6 +22,8 @@ from sedstat.io.sieve_pipette import (
     write_sieve_pipette_csv,
 )
 
+_HEADER = "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3"
+
 
 def _write_temp_csv(content: str) -> Path:
     with tempfile.NamedTemporaryFile(
@@ -164,34 +166,46 @@ class TestSieveToDistributionValidation:
 
 
 class TestPipetteToDistribution:
-    """pipette_to_distribution() resolves direct-size and raw-Stokes rows into a distribution."""
+    """pipette_to_distribution() turns cumulative draws into class percentages."""
 
-    def test_direct_mode_worked_example(self):
+    def test_cumulative_draws_become_class_differences(self):
+        """Regression for #57: draws are cumulative, not class weights.
+
+        30 % finer than 20 µm, 20 % finer than 6.3 µm and 10 % finer than
+        2 µm put 10 % into each class. Reading the values as class weights
+        gave 17, 33 and 50 %.
+        """
         rows = [
-            PipetteRow(weight_g=2.1, size_um=31),
-            PipetteRow(weight_g=1.8, size_um=16),
+            PipetteRow(finer_pct=30.0, size_um=20),
+            PipetteRow(finer_pct=20.0, size_um=6.3),
+            PipetteRow(finer_pct=10.0, size_um=2),
         ]
         classes_um, values = pipette_to_distribution(rows)
+        assert classes_um == [2.0, 6.3, 20.0]
+        assert values == pytest.approx([100 / 3, 100 / 3, 100 / 3], rel=1e-12)
+
+    def test_remainder_above_coarsest_draw_is_left_out(self):
+        rows = [PipetteRow(finer_pct=40.0, size_um=31), PipetteRow(finer_pct=10.0, size_um=16)]
+        classes_um, values = pipette_to_distribution(rows)
         assert classes_um == [16.0, 31.0]
-        assert sum(values) == pytest.approx(100.0)
-        assert values[0] / values[1] == pytest.approx(1.8 / 2.1)
+        assert values == pytest.approx([25.0, 75.0], rel=1e-12)
 
     def test_raw_mode_matches_direct_stokes_call(self):
-        rows = [PipetteRow(weight_g=1.0, time_s=3600, depth_cm=10, temp_c=20)]
+        rows = [PipetteRow(finer_pct=10.0, time_s=3600, depth_cm=10, temp_c=20)]
         classes_um, _ = pipette_to_distribution(rows)
         expected = stokes_settling_diameter_um(3600, 10, 20)
         assert classes_um[0] == pytest.approx(expected)
 
     def test_raw_mode_uses_custom_density(self):
-        rows = [PipetteRow(weight_g=1.0, time_s=3600, depth_cm=10, temp_c=20, density_g_cm3=2.2)]
+        rows = [PipetteRow(finer_pct=10.0, time_s=3600, depth_cm=10, temp_c=20, density_g_cm3=2.2)]
         classes_um, _ = pipette_to_distribution(rows)
         expected = stokes_settling_diameter_um(3600, 10, 20, particle_density_g_cm3=2.2)
         assert classes_um[0] == pytest.approx(expected)
 
     def test_mixed_direct_and_raw_rows(self):
         rows = [
-            PipetteRow(weight_g=1.0, size_um=8.0),
-            PipetteRow(weight_g=1.0, time_s=3600, depth_cm=10, temp_c=20),
+            PipetteRow(finer_pct=20.0, size_um=8.0),
+            PipetteRow(finer_pct=10.0, time_s=3600, depth_cm=10, temp_c=20),
         ]
         classes_um, _values = pipette_to_distribution(rows)
         assert len(classes_um) == 2
@@ -199,10 +213,10 @@ class TestPipetteToDistribution:
 
     def test_integrates_with_compute_all(self):
         rows = [
-            PipetteRow(weight_g=2.1, size_um=31),
-            PipetteRow(weight_g=1.8, size_um=16),
-            PipetteRow(weight_g=1.0, size_um=8),
-            PipetteRow(weight_g=0.5, size_um=2),
+            PipetteRow(finer_pct=40.0, size_um=31),
+            PipetteRow(finer_pct=30.0, size_um=16),
+            PipetteRow(finer_pct=15.0, size_um=8),
+            PipetteRow(finer_pct=5.0, size_um=2),
         ]
         classes_um, values = pipette_to_distribution(rows)
         result = compute_all(classes_um, values)
@@ -210,33 +224,48 @@ class TestPipetteToDistribution:
 
 
 class TestPipetteRowValidation:
-    """pipette_to_distribution() validates each row's direct/raw input combination."""
+    """pipette_to_distribution() validates diameters and cumulative values."""
 
     def test_empty_raises(self):
         with pytest.raises(ValueError, match="empty"):
             pipette_to_distribution([])
 
     def test_neither_diameter_nor_raw_inputs_raises(self):
-        rows = [PipetteRow(weight_g=1.0)]
+        rows = [PipetteRow(finer_pct=10.0)]
         with pytest.raises(ValueError, match="size_um, or time_s"):
             pipette_to_distribution(rows)
 
     def test_both_diameter_and_raw_inputs_raises(self):
-        rows = [PipetteRow(weight_g=1.0, size_um=16, time_s=3600, depth_cm=10, temp_c=20)]
+        rows = [PipetteRow(finer_pct=10.0, size_um=16, time_s=3600, depth_cm=10, temp_c=20)]
         with pytest.raises(ValueError, match="ambiguous"):
             pipette_to_distribution(rows)
 
     def test_partial_raw_inputs_raises(self):
-        rows = [PipetteRow(weight_g=1.0, time_s=3600, depth_cm=10)]  # temp_c missing
+        rows = [PipetteRow(finer_pct=10.0, time_s=3600, depth_cm=10)]  # temp_c missing
         with pytest.raises(ValueError, match="size_um, or time_s"):
             pipette_to_distribution(rows)
 
     def test_duplicate_resolved_diameter_raises(self):
         rows = [
-            PipetteRow(weight_g=1.0, size_um=16),
-            PipetteRow(weight_g=1.0, size_um=16),
+            PipetteRow(finer_pct=10.0, size_um=16),
+            PipetteRow(finer_pct=10.0, size_um=16),
         ]
         with pytest.raises(ValueError, match="duplicate"):
+            pipette_to_distribution(rows)
+
+    @pytest.mark.parametrize("finer_pct", [-0.1, 100.1])
+    def test_finer_pct_outside_0_to_100_raises(self, finer_pct):
+        with pytest.raises(ValueError, match="finer_pct must be 0-100"):
+            pipette_to_distribution([PipetteRow(finer_pct=finer_pct, size_um=16)])
+
+    def test_finer_pct_rising_towards_finer_diameters_raises(self):
+        rows = [PipetteRow(finer_pct=10.0, size_um=20), PipetteRow(finer_pct=15.0, size_um=2)]
+        with pytest.raises(ValueError, match=r"got 10.0 at 20 µm but 15.0 at 2 µm"):
+            pipette_to_distribution(rows)
+
+    def test_all_zero_raises(self):
+        rows = [PipetteRow(finer_pct=0.0, size_um=20), PipetteRow(finer_pct=0.0, size_um=2)]
+        with pytest.raises(ValueError, match="all zero"):
             pipette_to_distribution(rows)
 
 
@@ -244,145 +273,105 @@ class TestPipetteRowValidation:
 # combine_sieve_pipette
 # ---------------------------------------------------------------------------
 
+# Whole sample 100 g: 12 g in the pan, 30 g on 63 µm, 58 g on 250 µm (the
+# open-ended residue on the coarsest sieve).
+_SIEVES = [
+    SieveRow(mesh_um=0, weight_g=12.0),
+    SieveRow(mesh_um=63, weight_g=30.0),
+    SieveRow(mesh_um=250, weight_g=58.0),
+]
+
 
 class TestCombineSievePipette:
-    """combine_sieve_pipette() merges sieve and pipette distributions, preserving ratios."""
+    """combine_sieve_pipette() splits the pan fraction into the pipette classes."""
 
-    def test_worked_example_preserves_ratios_and_normalizes(self):
-        sieve_classes = [250.0, 500.0, 1000.0, 2000.0]
-        sieve_values = [5.0, 60.0, 25.0, 8.0]  # pan = 5.0
-        pipette_classes = [16.0, 31.0]
-        pipette_values = [1.8, 2.1]  # sub-sample of the pan
+    def test_sample_basis_worked_example(self):
+        """Regression for #57: the class between the coarsest draw and the finest mesh.
 
-        classes_um, values = combine_sieve_pipette(
-            sieve_classes, sieve_values, pipette_classes, pipette_values
-        )
+        Of the sample, 12 % is in the pan, 8 % finer than 20 µm and 3 %
+        finer than 2 µm: 3 % up to 2 µm, 5 % from 2 to 20 µm and 4 % from
+        20 to 63 µm, next to 30 % on the 63 µm sieve. The 58 % residue on
+        the coarsest sieve is left out, so the rest is scaled by 100 / 42.
+        """
+        pipette = [PipetteRow(finer_pct=8.0, size_um=20), PipetteRow(finer_pct=3.0, size_um=2)]
+        classes_um, values = combine_sieve_pipette(_SIEVES, pipette)
+        assert classes_um == [2.0, 20.0, 63.0, 250.0]
+        expected = [v / 42 * 100 for v in (3.0, 5.0, 4.0, 30.0)]
+        assert values == pytest.approx(expected, rel=1e-12)
 
-        assert classes_um == [16.0, 31.0, 500.0, 1000.0, 2000.0]
-        assert sum(values) == pytest.approx(100.0)
-        # Pipette sub-fractions keep their relative ratio to each other.
-        assert values[0] / values[1] == pytest.approx(1.8 / 2.1)
-        # The pipette's total (rescaled pan) keeps the same ratio to the
-        # 500 µm class as the original sieve pan did.
-        pipette_total = values[0] + values[1]
-        assert pipette_total / values[2] == pytest.approx(5.0 / 60.0)
+    def test_fines_basis_scales_by_pan_share(self):
+        """With "fines", 25 % and 60 % of the 12 % pan are 3 % and 7.2 % of the sample."""
+        pipette = [PipetteRow(finer_pct=60.0, size_um=20), PipetteRow(finer_pct=25.0, size_um=2)]
+        classes_um, values = combine_sieve_pipette(_SIEVES, pipette, pipette_basis="fines")
+        assert classes_um == [2.0, 20.0, 63.0, 250.0]
+        expected = [v / 42 * 100 for v in (3.0, 4.2, 4.8, 30.0)]
+        assert values == pytest.approx(expected, rel=1e-12)
+
+    def test_fines_basis_at_100_pct_leaves_rest_of_pan_empty(self):
+        pipette = [PipetteRow(finer_pct=100.0, size_um=20)]
+        _classes_um, values = combine_sieve_pipette(_SIEVES, pipette, pipette_basis="fines")
+        assert values[1] == 0.0
+
+    def test_sample_basis_rejects_finer_pct_above_pan_share(self):
+        pipette = [PipetteRow(finer_pct=12.5, size_um=20)]
+        with pytest.raises(
+            ValueError, match=r"\(12.5\) exceeds the pan's share of the sample \(12.0\)"
+        ):
+            combine_sieve_pipette(_SIEVES, pipette)
 
     def test_integrates_with_compute_all(self):
-        classes_um, values = combine_sieve_pipette(
-            [250.0, 500.0, 1000.0], [5.0, 60.0, 25.0], [16.0, 31.0], [1.8, 2.1]
-        )
+        pipette = [PipetteRow(finer_pct=8.0, size_um=20), PipetteRow(finer_pct=3.0, size_um=2)]
+        classes_um, values = combine_sieve_pipette(_SIEVES, pipette)
         result = compute_all(classes_um, values)
         assert np.isfinite(result.folk_ward_log.mean)
 
     def test_overlap_defaults_to_reject(self):
-        """overlap_strategy defaults to "reject", preserving pre-truncate-option behavior.
-
-        overlap_strategy is a methodological choice, not something to
-        default silently to whichever behavior happened to get
-        implemented -- "reject" preserves this function's original
-        (pre-truncate-option) behavior unless a caller opts in to
-        "truncate" explicitly.
-        """
+        """overlap_strategy is a methodological choice and defaults to "reject"."""
+        pipette = [PipetteRow(finer_pct=11.0, size_um=100), PipetteRow(finer_pct=3.0, size_um=2)]
         with pytest.raises(ValueError, match="overlaps"):
-            combine_sieve_pipette([250.0, 500.0], [5.0, 60.0], [16.0, 300.0], [1.8, 2.1])
+            combine_sieve_pipette(_SIEVES, pipette)
 
     def test_reject_strategy_error_mentions_truncate_alternative(self):
+        pipette = [PipetteRow(finer_pct=11.0, size_um=100)]
         with pytest.raises(ValueError, match="truncate"):
-            combine_sieve_pipette(
-                [250.0, 500.0],
-                [5.0, 60.0],
-                [16.0, 300.0],
-                [1.8, 2.1],
-                overlap_strategy="reject",
-            )
+            combine_sieve_pipette(_SIEVES, pipette, overlap_strategy="reject")
 
-    def test_partial_overlap_is_truncated_and_mass_preserved(self):
-        """An overlapping pipette class is truncated and its mass folded into the retained class.
-
-        300.0 exceeds the sieve's finest mesh (250.0) -- would
-        double-count material the sieve already measured. With
-        overlap_strategy="truncate": dropped, its weight (2.1) folded
-        into the coarsest *retained* pipette class (16.0's own 1.8 g)
-        instead of silently discarded, so total sample mass is
-        unaffected.
-        """
-        without_overlap_classes, without_overlap_values = combine_sieve_pipette(
-            [250.0, 500.0], [5.0, 60.0], [16.0], [1.8 + 2.1]
-        )
-        classes_um, values = combine_sieve_pipette(
-            [250.0, 500.0],
-            [5.0, 60.0],
-            [16.0, 300.0],
-            [1.8, 2.1],
-            overlap_strategy="truncate",
-        )
-        assert classes_um == [16.0, 500.0] == without_overlap_classes
-        assert values == pytest.approx(without_overlap_values)
-        assert sum(values) == pytest.approx(100.0)
-
-    def test_truncation_handles_unsorted_input(self):
-        """Truncation identifies the coarsest retained class correctly even for unsorted input.
-
-        combine_sieve_pipette doesn't require pre-sorted pipette
-        classes (pipette_to_distribution's own output always is, but
-        this is public API) -- passed out of order, the coarsest
-        *retained* class must still be identified correctly, not just
-        whichever happens to be last in the list.
-        """
-        sorted_classes, sorted_values = combine_sieve_pipette(
-            [250.0, 500.0],
-            [5.0, 60.0],
-            [8.0, 16.0, 300.0],
-            [0.5, 1.8, 2.1],
-            overlap_strategy="truncate",
-        )
-        unsorted_classes, unsorted_values = combine_sieve_pipette(
-            [250.0, 500.0],
-            [5.0, 60.0],
-            [300.0, 8.0, 16.0],
-            [2.1, 0.5, 1.8],
-            overlap_strategy="truncate",
-        )
-        assert unsorted_classes == sorted_classes == [8.0, 16.0, 500.0]
-        assert unsorted_values == pytest.approx(sorted_values)
-
-    def test_total_overlap_with_reject_raises_overlap_message(self):
+    def test_draw_at_finest_mesh_counts_as_overlap(self):
+        """A draw at exactly the finest mesh would give that class bound twice."""
+        pipette = [PipetteRow(finer_pct=12.0, size_um=63), PipetteRow(finer_pct=3.0, size_um=2)]
         with pytest.raises(ValueError, match="overlaps"):
-            combine_sieve_pipette([250.0, 500.0], [5.0, 60.0], [300.0, 400.0], [1.8, 2.1])
+            combine_sieve_pipette(_SIEVES, pipette)
+
+    def test_truncate_drops_overlapping_draws_without_moving_material(self):
+        """The dropped draw's material is already in the next finer draw's finer_pct."""
+        kept = [PipetteRow(finer_pct=8.0, size_um=20), PipetteRow(finer_pct=3.0, size_um=2)]
+        overlapping = [*kept, PipetteRow(finer_pct=11.0, size_um=100)]
+        expected = combine_sieve_pipette(_SIEVES, kept)
+        result = combine_sieve_pipette(_SIEVES, overlapping, overlap_strategy="truncate")
+        assert result == expected
 
     def test_total_overlap_with_truncate_still_raises(self):
-        """If every pipette class overlaps, truncation leaves nothing left to combine.
-
-        Every pipette diameter exceeds the sieve's finest mesh --
-        nothing survives truncation, genuinely nothing left to combine
-        even with overlap_strategy="truncate".
-        """
+        pipette = [PipetteRow(finer_pct=11.0, size_um=100), PipetteRow(finer_pct=12.0, size_um=200)]
         with pytest.raises(ValueError, match="nothing left to combine"):
-            combine_sieve_pipette(
-                [250.0, 500.0],
-                [5.0, 60.0],
-                [300.0, 400.0],
-                [1.8, 2.1],
-                overlap_strategy="truncate",
-            )
+            combine_sieve_pipette(_SIEVES, pipette, overlap_strategy="truncate")
 
     def test_empty_sieve_raises(self):
         with pytest.raises(ValueError, match="non-empty"):
-            combine_sieve_pipette([], [], [16.0], [1.0])
+            combine_sieve_pipette([], [PipetteRow(finer_pct=1.0, size_um=16)])
 
-    def test_zero_pipette_total_raises(self):
-        with pytest.raises(ValueError, match="zero"):
-            combine_sieve_pipette([250.0, 500.0], [5.0, 60.0], [16.0, 31.0], [0.0, 0.0])
+    def test_empty_pipette_raises(self):
+        with pytest.raises(ValueError, match="non-empty"):
+            combine_sieve_pipette(_SIEVES, [])
 
     def test_zero_combined_total_raises(self):
-        """A zero pan weight plus zero sieve classes still yields a zero combined total.
-
-        Pan weight is zero and the sieve's remaining classes are also
-        zero, so after rescaling the pipette values the combined total
-        is zero too (distinct from the zero-pipette-total case above).
-        """
-        with pytest.raises(ValueError, match="combined values sum to zero"):
-            combine_sieve_pipette([250.0, 500.0], [0.0, 0.0], [16.0, 31.0], [1.0, 1.0])
+        """An empty pan and empty sieve classes leave nothing once the oversize is dropped."""
+        sieves = [
+            SieveRow(mesh_um=0, weight_g=0.0),
+            SieveRow(mesh_um=63, weight_g=0.0),
+            SieveRow(mesh_um=250, weight_g=5.0),
+        ]
+        with pytest.raises(ValueError, match="sum to zero"):
+            combine_sieve_pipette(sieves, [PipetteRow(finer_pct=0.0, size_um=20)])
 
 
 # ---------------------------------------------------------------------------
@@ -395,10 +384,10 @@ class TestReadSievePipetteCsv:
 
     def test_sieve_only_sample(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,5.0,,,,,\n"
-            "S1,sieve,250,60.0,,,,,\n"
-            "S1,sieve,500,25.0,,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,5.0,,,,,,\n"
+            "S1,sieve,250,60.0,,,,,,\n"
+            "S1,sieve,500,25.0,,,,,,\n"
         )
         path = _write_temp_csv(content)
         records = read_sieve_pipette_csv(path)
@@ -413,9 +402,9 @@ class TestReadSievePipetteCsv:
 
     def test_pipette_only_sample(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,pipette,,1.8,16,,,,\n"
-            "S1,pipette,,2.1,31,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,pipette,,,10.0,16,,,,\n"
+            "S1,pipette,,,40.0,31,,,,\n"
         )
         path = _write_temp_csv(content)
         records = read_sieve_pipette_csv(path)
@@ -424,20 +413,35 @@ class TestReadSievePipetteCsv:
 
     def test_combined_sample(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,5.0,,,,,\n"
-            "S1,sieve,250,60.0,,,,,\n"
-            "S1,pipette,,1.8,16,,,,\n"
-            "S1,pipette,,2.1,31,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,5.0,,,,,,\n"
+            "S1,sieve,250,60.0,,,,,,\n"
+            "S1,pipette,,,2.0,16,,,,\n"
+            "S1,pipette,,,5.0,31,,,,\n"
         )
         path = _write_temp_csv(content)
         records = read_sieve_pipette_csv(path)
         assert records[0].method == "combined"
+        assert records[0].classes_um == [16.0, 31.0, 250.0]
+
+    def test_pipette_basis_is_passed_on(self):
+        content = (
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,12.0,,,,,,\n"
+            "S1,sieve,63,30.0,,,,,,\n"
+            "S1,sieve,250,58.0,,,,,,\n"
+            "S1,pipette,,,60.0,20,,,,\n"
+            "S1,pipette,,,25.0,2,,,,\n"
+        )
+        path = _write_temp_csv(content)
+        (record,) = read_sieve_pipette_csv(path, pipette_basis="fines")
+        expected = [v / 42 * 100 for v in (3.0, 4.2, 4.8, 30.0)]
+        assert record.values == pytest.approx(expected, rel=1e-12)
 
     def test_raw_stokes_pipette_row(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,pipette,,1.0,,28800,10,20,2.65\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,pipette,,,10.0,,28800,10,20,2.65\n"
         )
         path = _write_temp_csv(content)
         records = read_sieve_pipette_csv(path)
@@ -447,11 +451,11 @@ class TestReadSievePipetteCsv:
 
     def test_multiple_samples_grouped_by_group_id(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,5.0,,,,,\n"
-            "S1,sieve,250,60.0,,,,,\n"
-            "S2,sieve,0,3.0,,,,,\n"
-            "S2,sieve,500,40.0,,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,5.0,,,,,,\n"
+            "S1,sieve,250,60.0,,,,,,\n"
+            "S2,sieve,0,3.0,,,,,,\n"
+            "S2,sieve,500,40.0,,,,,,\n"
         )
         path = _write_temp_csv(content)
         records = read_sieve_pipette_csv(path)
@@ -459,10 +463,10 @@ class TestReadSievePipetteCsv:
 
     def test_oversize_weight_recorded_in_extra_meta(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,5.0,,,,,\n"
-            "S1,sieve,250,60.0,,,,,\n"
-            "S1,sieve,2000,3.0,,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,5.0,,,,,,\n"
+            "S1,sieve,250,60.0,,,,,,\n"
+            "S1,sieve,2000,3.0,,,,,,\n"
         )
         path = _write_temp_csv(content)
         records = read_sieve_pipette_csv(path)
@@ -473,7 +477,7 @@ class TestReadSievePipetteCsv:
             read_sieve_pipette_csv("does_not_exist.csv")
 
     def test_header_only_file_raises(self):
-        header = "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+        header = f"{_HEADER}\n"
         path = _write_temp_csv(header)
         with pytest.raises(ValueError, match="No data rows"):
             read_sieve_pipette_csv(path)
@@ -485,10 +489,10 @@ class TestReadSievePipetteCsv:
 
     def test_zero_weight_oversize_is_not_recorded_in_extra_meta(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,5.0,,,,,\n"
-            "S1,sieve,250,60.0,,,,,\n"
-            "S1,sieve,1000,0.0,,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,5.0,,,,,,\n"
+            "S1,sieve,250,60.0,,,,,,\n"
+            "S1,sieve,1000,0.0,,,,,,\n"
         )
         path = _write_temp_csv(content)
         records = read_sieve_pipette_csv(path)
@@ -509,7 +513,7 @@ class TestBuildRecordDefensive:
 
     def test_unknown_type_raises(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
             "S1,laser,0,5.0,,,,,\n"
         )
         path = _write_temp_csv(content)
@@ -518,8 +522,8 @@ class TestBuildRecordDefensive:
 
     def test_missing_weight_raises(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,,,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,,,,,,,\n"
         )
         path = _write_temp_csv(content)
         with pytest.raises(ValueError, match="weight_g"):
@@ -528,9 +532,9 @@ class TestBuildRecordDefensive:
     def test_decimal_comma_in_mesh_raises(self):
         """A comma-decimal cell names its column and row instead of failing raw in float()."""
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,5.0,,,,,\n"
-            'S1,sieve,"63,5",8.5,,,,,\n'
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,5.0,,,,,,\n"
+            'S1,sieve,"63,5",8.5,,,,,,\n'
         )
         path = _write_temp_csv(content)
         with pytest.raises(ValueError, match=r"row 3: mesh_um must be a number; got '63,5'"):
@@ -538,17 +542,47 @@ class TestBuildRecordDefensive:
 
     def test_non_numeric_size_um_raises(self):
         content = (
-            "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,pipette,,1.8,abc,,,,\n"
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,pipette,,,10.0,abc,,,,\n"
         )
         path = _write_temp_csv(content)
         with pytest.raises(ValueError, match=r"row 2: size_um must be a number; got 'abc'"):
             read_sieve_pipette_csv(path)
 
-    def test_negative_weight_raises(self):
+    def test_header_without_finer_pct_raises(self):
+        """A file in the old format, with pipette weights, fails at the header check."""
         content = (
             "group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
-            "S1,sieve,0,-5.0,,,,,\n"
+            "S1,pipette,,1.8,16,,,,\n"
+        )
+        path = _write_temp_csv(content)
+        with pytest.raises(ValueError, match=r"missing required column.*finer_pct"):
+            read_sieve_pipette_csv(path)
+
+    def test_pipette_row_with_weight_raises(self):
+        content = f"{_HEADER}\nS1,pipette,,1.8,,16,,,,\n"
+        with pytest.raises(ValueError, match="row 2: pipette rows take finer_pct, not weight_g"):
+            read_sieve_pipette_csv(_write_temp_csv(content))
+
+    def test_sieve_row_with_finer_pct_raises(self):
+        content = f"{_HEADER}\nS1,sieve,0,5.0,3.0,,,,,\n"
+        with pytest.raises(ValueError, match="row 2: sieve rows take weight_g, not finer_pct"):
+            read_sieve_pipette_csv(_write_temp_csv(content))
+
+    def test_missing_finer_pct_raises(self):
+        content = f"{_HEADER}\nS1,pipette,,,,16,,,,\n"
+        with pytest.raises(ValueError, match="row 2: finer_pct is required"):
+            read_sieve_pipette_csv(_write_temp_csv(content))
+
+    def test_finer_pct_out_of_range_names_row(self):
+        content = f"{_HEADER}\nS1,pipette,,,120,16,,,,\n"
+        with pytest.raises(ValueError, match=r"row 2: finer_pct must be 0-100; got 120\.0"):
+            read_sieve_pipette_csv(_write_temp_csv(content))
+
+    def test_negative_weight_raises(self):
+        content = (
+            "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
+            "S1,sieve,0,-5.0,,,,,,\n"
         )
         path = _write_temp_csv(content)
         with pytest.raises(ValueError, match="weight_g must not be negative"):
@@ -563,7 +597,7 @@ class TestWriteSievePipetteCsvRoundTrip:
             SieveRow(mesh_um=0, weight_g=5.0),
             SieveRow(mesh_um=250, weight_g=60.0),
         ]
-        pipette_rows = [PipetteRow(weight_g=1.8, size_um=16.0)]
+        pipette_rows = [PipetteRow(finer_pct=3.0, size_um=16.0)]
 
         with tempfile.NamedTemporaryFile(suffix=".csv", delete=False) as tmp:
             out_path = Path(tmp.name)
@@ -573,6 +607,8 @@ class TestWriteSievePipetteCsvRoundTrip:
         assert len(records) == 1
         assert records[0].method == "combined"
         assert records[0].group_id == "S1"
+        assert records[0].sieve_rows[0].weight_g == 5.0
+        assert records[0].pipette_rows[0].finer_pct == 3.0
 
 
 class TestSievePipetteRecordDuckTyping:
