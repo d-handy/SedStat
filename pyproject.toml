@@ -9,9 +9,37 @@ license-files = ["LICENSE"]
 authors = [
     { name = "Dennis Handy", email = "dhandy1@uni-koeln.de" },
 ]
+keywords = [
+    "grain size",
+    "granulometry",
+    "sedimentology",
+    "GRADISTAT",
+    "Folk and Ward",
+    "sieve",
+    "pipette",
+    "laser diffraction",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
 dependencies = [
     "numpy>=1.26",
 ]
+
+[project.urls]
+Source = "https://github.com/d-handy/SedStat"
+Documentation = "https://d-handy.github.io/SedStat/"
+Changelog = "https://github.com/d-handy/SedStat/blob/main/CHANGELOG.md"
+Issues = "https://github.com/d-handy/SedStat/issues"
 
 [project.optional-dependencies]
 plot = [
