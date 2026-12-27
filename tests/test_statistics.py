@@ -986,3 +986,17 @@ class TestFinestLowerBoundary:
             compute_all(classes, self.VALUES, finest_lower_um=value)
         with pytest.raises(ValueError, match=message):
             compute_percentile(classes, self.VALUES, 50.0, finest_lower_um=value)
+
+
+def test_metric_and_phi_skewness_have_opposite_signs():
+    """#78: a coarse tail is positive skewness in µm, negative in phi."""
+    result = compute_all([2, 4, 8, 16, 32, 63, 125, 250], [30, 20, 15, 12, 10, 8, 5, 0])
+    for metric, phi in [("geometric", "logarithmic"), ("folk_ward_geo", "folk_ward_log")]:
+        metric_skewness = getattr(result, metric).skewness
+        phi_skewness = getattr(result, phi).skewness
+        assert metric_skewness > 0 > phi_skewness
+        assert metric_skewness == pytest.approx(-phi_skewness, rel=1e-9)
+    assert result.arithmetic.skewness > 0
+    assert result.descriptions["geo_skewness"] == result.descriptions["log_skewness"]
+    assert result.descriptions["fw_geo_skewness"] == result.descriptions["fw_log_skewness"]
+    assert result.descriptions["fw_log_skewness"] == "Very Coarse Skewed"
