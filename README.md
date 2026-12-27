@@ -1,6 +1,6 @@
 <a id="top"></a>
 
-# SedStat <img src="docs/logo/sedstat-logo.svg" align="right" height="139" alt="" />
+# SedStat <img src="https://raw.githubusercontent.com/d-handy/SedStat/main/docs/logo/sedstat-logo.svg" align="right" height="139" alt="" />
 
 <!-- ABOUT SedStat -->
 ## About SedStat
@@ -10,6 +10,8 @@ Grain size distribution analysis for laser granulometer data and classical sieve
 Plotting samples on a sand-silt-clay ternary diagram, as overlaid cumulative curves, or as a stratigraphic heatmap against depth is planned. A desktop application will be a separate project that uses SedStat as a library.
 
 **Current state.** `sedstat.core` (statistics, classification, fractions, percentiles, Stokes' law, bimodality) and `sedstat.io` (Beckman Coulter LS `.$av` files, sieve/pipette CSV) are usable today from Python. `sedstat.plotting` is not written yet, so figures do not work in this version.
+
+Documentation: <https://d-handy.github.io/SedStat/>
 
 <p align="right">(<a href="#top">top</a>)</p>
 

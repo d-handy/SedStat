@@ -1,9 +1,8 @@
-"""Core grain-size computation — the pure NumPy statistical engine.
+"""Core grain-size computations.
 
-No GUI or plotting dependency: everything here works with a bare
-``pip install sedstat`` (no extras). This module is the package's primary
-public surface for programmatic use; the separate desktop application is
-one consumer of it.
+The numerics run in the Rust extension ``sedstat._core``; this package wraps
+them and holds the result dataclasses. Works with a bare
+``pip install sedstat`` (no extras).
 
 Individual method functions (``moments_arithmetic``, ``folk_ward_logarithmic``,
 ...) and the many ``classify_*`` backward-compatibility functions are kept in

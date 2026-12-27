@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `plot` extra with matplotlib for `sedstat.plotting` (#25)
 - Documentation site on GitHub Pages with an API reference built from the
   docstrings (#32)
+- Project URLs, classifiers and keywords for the PyPI page (#46)
 
 ### Changed
 
