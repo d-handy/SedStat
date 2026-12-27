@@ -76,7 +76,12 @@ class Percentiles:
 
 @dataclass
 class Fractions:
-    """Volume/weight percentages per Wentworth fraction."""
+    """Volume/weight percentages per Wentworth fraction.
+
+    A fraction is NaN where the distribution does not resolve it, for example
+    clay and the silt grades of sieve data whose finest class is the pan; see
+    :func:`sedstat.core.fractions.compute_fractions`.
+    """
 
     clay: float = 0.0
     fine_silt: float = 0.0
