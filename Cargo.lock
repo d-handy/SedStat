@@ -103,11 +103,11 @@ dependencies = [
 
 [[package]]
 name = "sedstat-core"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 
 [[package]]
 name = "sedstat-py"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "pyo3",
  "sedstat-core",

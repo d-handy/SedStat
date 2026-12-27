@@ -17,8 +17,13 @@ Documentation: <https://d-handy.github.io/SedStat/>
 
 ## Installation
 
-Requires Python ≥ 3.11. Installing from source also needs Rust ≥ 1.100
-(<https://rustup.rs>), because part of the core is compiled.
+Requires Python ≥ 3.11. SedStat is not on PyPI yet. Pre-built wheels for
+Linux, macOS and Windows are attached to the
+[GitHub Releases](https://github.com/d-handy/SedStat/releases); download the
+one for your platform and install it with `pip install <wheel file>`.
+
+Installing from source also needs Rust ≥ 1.100 (<https://rustup.rs>),
+because part of the core is compiled.
 
 ```bash
 # Core library and file readers

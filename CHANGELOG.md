@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0a1] - 2026-12-28
+
 ### Added
 
 - `plot` extra with matplotlib for `sedstat.plotting` (#25)
@@ -83,3 +85,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `compute_percentile(..., 100)` returns the upper bound of the coarsest
   occupied class; with empty coarse classes it depended on rounding of the
   total (#38)
+
+[Unreleased]: https://github.com/d-handy/SedStat/compare/v0.1.0a1...HEAD
+[0.1.0a1]: https://github.com/d-handy/SedStat/releases/tag/v0.1.0a1
