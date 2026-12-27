@@ -16,28 +16,38 @@ mesh size; see :func:`sieve_to_distribution`.
 
 Pipette analysis
 -----------------
-A settling column is sampled at known times/depths; by Stokes' law, each
-draw's weight represents the material finer than an equivalent diameter.
-Two ways to supply that equivalent diameter are supported per row: directly
+A settling column is sampled at known times/depths. By Stokes' law, a draw
+holds only particles finer than an equivalent diameter, so each draw gives a
+cumulative value: the percentage of material finer than that diameter
+(``finer_pct``). Class percentages are the differences between consecutive
+draws; see :func:`pipette_to_distribution`.
+
+Two ways to supply the equivalent diameter are supported per row: directly
 (a lab that already worked it out from a published settling-time table), or
 as raw time/depth/temperature/particle-density, from which
 :func:`sedstat.core.stokes.stokes_settling_diameter_um` computes it.
+
+What ``finer_pct`` refers to is set by ``pipette_basis``: ``"sample"`` when
+each draw was converted to percent of the whole sample, ``"fines"`` when it
+was converted to percent of the material that passed the finest sieve. See
+:func:`combine_sieve_pipette`.
 
 CSV template
 ------------
 One file may hold multiple samples, grouped by ``group_id``::
 
-    group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3
-    S1,sieve,0,,,,,,          <- pan (mesh_um=0 or blank)
-    S1,sieve,63,8.5,,,,,
-    S1,sieve,250,60.2,,,,,
-    S1,pipette,,2.1,31,,,,
-    S1,pipette,,1.8,,28800,10,20,2.65
+    group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3
+    S1,sieve,0,12.0,,,,,,      <- pan (mesh_um=0 or blank)
+    S1,sieve,63,30.0,,,,,,
+    S1,sieve,250,58.0,,,,,,
+    S1,pipette,,,8.0,20,,,,
+    S1,pipette,,,3.0,,28800,10,20,2.65
 
 ``type`` is ``sieve`` or ``pipette`` (case-insensitive). Sieve rows use
-``mesh_um``/``weight_g`` only. Pipette rows use ``weight_g`` plus *either*
+``mesh_um``/``weight_g`` only. Pipette rows use ``finer_pct`` plus *either*
 ``size_um`` (direct-diameter mode) *or* ``time_s``+``depth_cm``+``temp_c``
-(raw-Stokes mode, ``density_g_cm3`` optional, defaults to 2.65).
+(raw-Stokes mode, ``density_g_cm3`` optional, defaults to 2.65). A row
+with the other type's value column filled is rejected.
 """
 
 from __future__ import annotations
@@ -46,6 +56,7 @@ import csv
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
@@ -58,6 +69,7 @@ _CSV_FIELDNAMES = [
     "type",
     "mesh_um",
     "weight_g",
+    "finer_pct",
     "size_um",
     "time_s",
     "depth_cm",
@@ -85,13 +97,15 @@ class SieveRow:
 
 @dataclass
 class PipetteRow:
-    """One weighed pipette draw.
+    """One pipette draw.
 
-    Exactly one of (``size_um``) or (``time_s``, ``depth_cm``, ``temp_c``)
-    must be provided — see :func:`pipette_to_distribution`.
+    ``finer_pct`` is the percentage of material finer than the draw's
+    equivalent diameter. Exactly one of (``size_um``) or (``time_s``,
+    ``depth_cm``, ``temp_c``) must be provided — see
+    :func:`pipette_to_distribution`.
     """
 
-    weight_g: float
+    finer_pct: float
     group_id: str | None = None
     size_um: float | None = None
     time_s: float | None = None
@@ -214,12 +228,47 @@ def _resolve_pipette_diameter(row: PipetteRow) -> float:
     )
 
 
+def _cumulative_draws(rows: list[PipetteRow]) -> list[tuple[float, float]]:
+    """Resolve each draw to ``(diameter_um, finer_pct)``, sorted by diameter."""
+    if not rows:
+        raise ValueError("pipette rows must not be empty.")
+
+    draws = sorted(
+        ((_resolve_pipette_diameter(row), row.finer_pct) for row in rows),
+        key=lambda draw: draw[0],
+    )
+    diameters = [d for d, _ in draws]
+    if len(set(diameters)) != len(diameters):
+        raise ValueError("duplicate resolved diameters in pipette rows.")
+    for d, finer in draws:
+        if not 0.0 <= finer <= 100.0:
+            raise ValueError(f"pipette draw at {d} µm: finer_pct must be 0-100; got {finer}.")
+    for (d_fine, finer_fine), (d_coarse, finer_coarse) in pairwise(draws):
+        if finer_fine > finer_coarse:
+            raise ValueError(
+                f"pipette finer_pct must not rise towards finer diameters; got "
+                f"{finer_coarse} at {d_coarse} µm but {finer_fine} at {d_fine} µm."
+            )
+    return draws
+
+
+def _class_percentages(draws: list[tuple[float, float]]) -> list[float]:
+    """Differences between consecutive cumulative draws, finest class first."""
+    finer = [f for _, f in draws]
+    return [finer[0], *(coarse - fine for fine, coarse in pairwise(finer))]
+
+
 def pipette_to_distribution(rows: list[PipetteRow]) -> tuple[list[float], list[float]]:
-    """Convert weighed pipette draws to ``(classes_um, values)``.
+    """Convert pipette draws to ``(classes_um, values)``.
 
     Each row's equivalent diameter is resolved directly (``size_um``) or
     computed via Stokes' law from ``time_s``/``depth_cm``/``temp_c``
-    (``density_g_cm3`` defaults to 2.65 if not given in raw mode).
+    (``density_g_cm3`` defaults to 2.65 if not given in raw mode). Each
+    class holds the difference between its draw and the next finer one; the
+    finest class holds everything finer than the finest diameter. The
+    remainder above the coarsest diameter (100 minus its ``finer_pct``) has
+    no upper bound and is left out, like the residue on the coarsest sieve
+    in :func:`sieve_to_distribution`.
 
     Returns:
         ``(classes_um, values)`` sorted ascending by resolved diameter;
@@ -228,125 +277,123 @@ def pipette_to_distribution(rows: list[PipetteRow]) -> tuple[list[float], list[f
 
     Raises:
         ValueError: If *rows* is empty, a row's diameter inputs are missing
-            or ambiguous, two rows resolve to the same diameter, or the
-            draws weigh zero.
+            or ambiguous, two rows resolve to the same diameter, a
+            ``finer_pct`` lies outside 0-100 or rises towards finer
+            diameters, or every ``finer_pct`` is zero.
     """
-    if not rows:
-        raise ValueError("pipette rows must not be empty.")
-
-    resolved = [(_resolve_pipette_diameter(row), row.weight_g) for row in rows]
-    resolved.sort(key=lambda pair: pair[0])
-
-    diam_values = [d for d, _ in resolved]
-    if len(set(diam_values)) != len(diam_values):
-        raise ValueError("duplicate resolved diameters in pipette rows.")
-
-    classes_um = [d for d, _ in resolved]
-    values = _normalize_to_100([w for _, w in resolved], "pipette")
-    return classes_um, values
+    draws = _cumulative_draws(rows)
+    values = _class_percentages(draws)
+    total = sum(values)
+    if total == 0:
+        raise ValueError("pipette finer_pct values are all zero.")
+    return [d for d, _ in draws], [v / total * 100.0 for v in values]
 
 
-def _truncate_pipette_overlap(
-    pipette_classes_um: list[float],
-    pipette_values: list[float],
-    finest_sieve_mesh: float,
-) -> tuple[list[float], list[float]]:
-    """Drop pipette classes coarser than finest_sieve_mesh, preserving mass.
-
-    Their weight is folded into the coarsest *retained* pipette class rather
-    than discarded — see combine_sieve_pipette's docstring for why. Raises
-    if nothing would remain.
-    """
-    # Public API, so the caller's input is not assumed to be sorted.
-    pairs = sorted(zip(pipette_classes_um, pipette_values, strict=True), key=lambda pair: pair[0])
-    kept_pairs = [(d, w) for d, w in pairs if d <= finest_sieve_mesh]
-    if not kept_pairs:
+def _drop_overlap(
+    draws: list[tuple[float, float]],
+    finest_mesh_um: float,
+    overlap_strategy: Literal["truncate", "reject"],
+) -> list[tuple[float, float]]:
+    """Apply *overlap_strategy* to draws at or above the finest mesh."""
+    if draws[-1][0] < finest_mesh_um:
+        return draws
+    if overlap_strategy == "reject":
         raise ValueError(
-            f"every pipette diameter (finest {pairs[0][0]} µm) exceeds the "
-            f"sieve stack's finest mesh ({finest_sieve_mesh} µm) — nothing "
-            "left to combine."
+            f"pipette diameter range (up to {draws[-1][0]} µm) overlaps the "
+            f"sieve range (finest mesh {finest_mesh_um} µm) — cannot combine "
+            'without double-counting. Pass overlap_strategy="truncate" to '
+            "drop the overlapping draws instead of rejecting."
         )
-    overflow_weight = sum(w for d, w in pairs if d > finest_sieve_mesh)
-    kept_classes = [d for d, _ in kept_pairs]
-    kept_values = [w for _, w in kept_pairs]
-    kept_values[-1] += overflow_weight
-    return kept_classes, kept_values
+    kept = [draw for draw in draws if draw[0] < finest_mesh_um]
+    if not kept:
+        raise ValueError(
+            f"every pipette diameter reaches the sieve stack's finest mesh "
+            f"({finest_mesh_um} µm) — nothing left to combine."
+        )
+    return kept
+
+
+def _split_pan(
+    draws: list[tuple[float, float]],
+    pan_pct: float,
+    pipette_basis: Literal["sample", "fines"],
+) -> list[float]:
+    """Percent of the sample in each pipette class and in the rest of the pan."""
+    coarsest_finer = draws[-1][1]
+    if pipette_basis == "fines":
+        scale = pan_pct / 100.0
+        return [v * scale for v in [*_class_percentages(draws), 100.0 - coarsest_finer]]
+    if coarsest_finer > pan_pct:
+        raise ValueError(
+            f"pipette finer_pct at {draws[-1][0]} µm ({coarsest_finer}) exceeds "
+            f"the pan's share of the sample ({pan_pct})."
+        )
+    return [*_class_percentages(draws), pan_pct - coarsest_finer]
 
 
 def combine_sieve_pipette(
-    sieve_classes_um: list[float],
-    sieve_values: list[float],
-    pipette_classes_um: list[float],
-    pipette_values: list[float],
+    sieve_rows: list[SieveRow],
+    pipette_rows: list[PipetteRow],
     *,
+    pipette_basis: Literal["sample", "fines"] = "sample",
     overlap_strategy: Literal["truncate", "reject"] = "reject",
 ) -> tuple[list[float], list[float]]:
-    """Stitch a pipette breakdown into a sieve distribution's pan fraction.
+    """Split a sieve stack's pan fraction into the classes of its pipette draws.
 
-    The pipette's total weight is rescaled to match the sieve distribution's
-    pan-class weight, then the pipette's finer classes replace that single
-    pan class.
+    The pan holds everything finer than the finest mesh. The pipette draws
+    divide it into classes up to each draw's diameter, and the class between
+    the coarsest draw and the finest mesh holds the rest of the pan.
 
-    Overlap reconciliation: if the pipette's coarsest analyzed diameter
-    exceeds the sieve stack's finest mesh, those pipette classes would
-    double-count material the sieve stack already measured (draw-condition
-    imprecision can push a computed equivalent diameter slightly past the
-    finest mesh). A methodological choice, so it is user-selectable via
-    ``overlap_strategy`` rather than fixed:
+    ``pipette_basis`` says what ``finer_pct`` refers to, a methodological
+    choice that depends on how the lab converted its draws:
 
-    - ``"reject"`` (default): raise, refusing to combine — the caller must
-      clean up the raw data themselves.
-    - ``"truncate"``: drop the overlapping pipette classes and fold their
-      weight into the coarsest *retained* pipette class, so total sample
-      mass is preserved rather than silently dropped. A truncation, not a
-      re-interpolation — no assumption is made about how that mass is
-      actually distributed within the overlap band, since the raw pipette
-      draws do not support one. Still raises if truncation would remove
-      every pipette class.
+    - ``"sample"`` (default): percent of the whole sample, that is the
+      total weight of all sieve rows including the residue on the coarsest
+      sieve. ``finer_pct`` at the coarsest draw must not exceed the pan's
+      share of that total.
+    - ``"fines"``: percent of the material that passed the finest sieve.
+      The draws are scaled by the pan's share of the sample.
+
+    A draw at or above the finest mesh would count material the sieves
+    already measured. ``overlap_strategy`` decides what happens then:
+
+    - ``"reject"`` (default): raise, so the caller cleans up the raw data.
+    - ``"truncate"``: drop those draws. Their material is already part of
+      the next finer draw's ``finer_pct``, so nothing is moved.
+
+    As in :func:`sieve_to_distribution`, the residue on the coarsest sieve
+    has no upper bound and is left out of the distribution.
 
     Returns:
         ``(classes_um, values)``, ``values`` renormalized to sum to 100.
 
     Raises:
-        ValueError: If either distribution is empty, the ranges overlap
-            under ``overlap_strategy="reject"``, truncation would leave no
-            pipette class, or the draws or the combined distribution weigh
-            zero.
+        ValueError: If either row list is empty or fails the checks of
+            :func:`sieve_to_distribution` or :func:`pipette_to_distribution`,
+            a draw overlaps the sieves under ``overlap_strategy="reject"``,
+            truncation leaves no draw, ``finer_pct`` exceeds the pan share
+            under ``pipette_basis="sample"``, or the combined distribution
+            sums to zero.
     """
-    if not sieve_classes_um or not pipette_classes_um:
-        raise ValueError("both sieve and pipette distributions must be non-empty.")
+    if not sieve_rows or not pipette_rows:
+        raise ValueError("both sieve and pipette rows must be non-empty.")
 
-    finest_sieve_mesh = sieve_classes_um[0]
+    sieve_classes_um, _ = sieve_to_distribution(sieve_rows)
+    sorted_sieve = sorted(sieve_rows, key=lambda r: r.mesh_um)
+    sample_weight = sum(r.weight_g for r in sorted_sieve)
+    pan_pct = sorted_sieve[0].weight_g / sample_weight * 100.0
+    finest_mesh_um = sieve_classes_um[0]
 
-    if max(pipette_classes_um) > finest_sieve_mesh:
-        if overlap_strategy == "reject":
-            coarsest_pipette_diameter = max(pipette_classes_um)
-            raise ValueError(
-                f"pipette diameter range (up to {coarsest_pipette_diameter} µm) "
-                f"overlaps the sieve range (finest mesh {finest_sieve_mesh} µm) "
-                "— cannot combine without double-counting. Pass "
-                'overlap_strategy="truncate" to reconcile instead of rejecting.'
-            )
-        pipette_classes_um, pipette_values = _truncate_pipette_overlap(
-            pipette_classes_um, pipette_values, finest_sieve_mesh
-        )
-
-    pan_weight = sieve_values[0]
-    pipette_total = sum(pipette_values)
-    if pipette_total == 0:
-        raise ValueError("pipette weights sum to zero — cannot rescale.")
-
-    rescaled_pipette_values = [w / pipette_total * pan_weight for w in pipette_values]
-
-    classes_um = [*pipette_classes_um, *sieve_classes_um[1:]]
-    values = [*rescaled_pipette_values, *sieve_values[1:]]
+    draws = _drop_overlap(_cumulative_draws(pipette_rows), finest_mesh_um, overlap_strategy)
+    pan_values = _split_pan(draws, pan_pct, pipette_basis)
+    sieve_values = [r.weight_g / sample_weight * 100.0 for r in sorted_sieve[1:-1]]
+    classes_um = [*(d for d, _ in draws), *sieve_classes_um]
+    values = [*pan_values, *sieve_values]
 
     total = sum(values)
     if total == 0:
         raise ValueError("combined values sum to zero.")
-    values = [v / total * 100.0 for v in values]
-
-    return classes_um, values
+    return classes_um, [v / total * 100.0 for v in values]
 
 
 def _parse_float(text: str, column: str, line_no: int) -> float | None:
@@ -369,22 +416,38 @@ def _parse_weight(text: str, line_no: int) -> float:
     return weight_g
 
 
+def _parse_finer_pct(text: str, line_no: int) -> float:
+    finer_pct = _parse_float(text, "finer_pct", line_no)
+    if finer_pct is None:
+        raise ValueError(f"row {line_no}: finer_pct is required.")
+    if not 0.0 <= finer_pct <= 100.0:
+        raise ValueError(f"row {line_no}: finer_pct must be 0-100; got {finer_pct}.")
+    return finer_pct
+
+
+def _reject_cell(d: dict[str, str], column: str, row_type: str, line_no: int) -> None:
+    if d.get(column, "").strip():
+        expected = "weight_g" if row_type == "sieve" else "finer_pct"
+        raise ValueError(f"row {line_no}: {row_type} rows take {expected}, not {column}.")
+
+
 def _row_from_csv_dict(d: dict[str, str], line_no: int) -> SieveRow | PipetteRow:
     row_type = d.get("type", "").strip().lower()
     group_id = d.get("group_id", "").strip() or None
-    weight_g = _parse_weight(d.get("weight_g", ""), line_no)
 
     if row_type == "sieve":
+        _reject_cell(d, "finer_pct", row_type, line_no)
         mesh_um = _parse_float(d.get("mesh_um", ""), "mesh_um", line_no) or 0.0
         return SieveRow(
             mesh_um=mesh_um,
-            weight_g=weight_g,
+            weight_g=_parse_weight(d.get("weight_g", ""), line_no),
             group_id=group_id,
             is_pan=(mesh_um == 0.0),
         )
     if row_type == "pipette":
+        _reject_cell(d, "weight_g", row_type, line_no)
         return PipetteRow(
-            weight_g=weight_g,
+            finer_pct=_parse_finer_pct(d.get("finer_pct", ""), line_no),
             group_id=group_id,
             size_um=_parse_float(d.get("size_um", ""), "size_um", line_no),
             time_s=_parse_float(d.get("time_s", ""), "time_s", line_no),
@@ -400,7 +463,7 @@ def _row_from_csv_dict(d: dict[str, str], line_no: int) -> SieveRow | PipetteRow
 def _validate_csv_header(fieldnames: Sequence[str] | None, path: Path) -> None:
     if fieldnames is None:
         raise ValueError(f"No header row found in {path.name}.")
-    missing = [c for c in ("group_id", "type", "weight_g") if c not in fieldnames]
+    missing = [c for c in ("group_id", "type", "weight_g", "finer_pct") if c not in fieldnames]
     if missing:
         raise ValueError(f"{path.name} is missing required column(s): {', '.join(missing)}.")
 
@@ -418,6 +481,7 @@ def _read_rows_by_group(
 def read_sieve_pipette_csv(
     path: str | Path,
     *,
+    pipette_basis: Literal["sample", "fines"] = "sample",
     overlap_strategy: Literal["truncate", "reject"] = "reject",
 ) -> list[SievePipetteRecord]:
     """Read a SedStat sieve/pipette CSV template into one record per sample.
@@ -426,8 +490,8 @@ def read_sieve_pipette_csv(
     sieve rows becomes ``method="sieve"``; only pipette rows becomes
     ``method="pipette"``; both present are combined via
     :func:`combine_sieve_pipette` into ``method="combined"``, using
-    *overlap_strategy* for every group in this file (a single choice per
-    import call, not per group).
+    *pipette_basis* and *overlap_strategy* for every group in this file (a
+    single choice per import call, not per group).
 
     Raises:
         FileNotFoundError: If the path is not an existing file.
@@ -450,7 +514,9 @@ def read_sieve_pipette_csv(
     for group_id, rows in rows_by_group.items():
         sieve_rows = [r for r in rows if isinstance(r, SieveRow)]
         pipette_rows = [r for r in rows if isinstance(r, PipetteRow)]
-        records.append(_build_record(path, group_id, sieve_rows, pipette_rows, overlap_strategy))
+        records.append(
+            _build_record(path, group_id, sieve_rows, pipette_rows, pipette_basis, overlap_strategy)
+        )
     return records
 
 
@@ -459,27 +525,25 @@ def resolve_sieve_pipette_distribution(
     pipette_rows: list[PipetteRow],
     *,
     no_data_message: str,
+    pipette_basis: Literal["sample", "fines"] = "sample",
     overlap_strategy: Literal["truncate", "reject"] = "reject",
 ) -> tuple[list[float], list[float], Literal["sieve", "pipette", "combined"]]:
     """Pick sieve/pipette/combined and build the ``(classes_um, values)`` pair.
 
-    Shared by the CSV batch-import path (``_build_record``) and the
-    manual-entry dialog in the GUI. Both need the same branching and differ
-    only in how "neither" should be worded, hence *no_data_message* rather
-    than a hardcoded string here.
+    Used by the CSV import (``_build_record``) and open to callers that
+    collect rows another way; *no_data_message* lets each word the error
+    for a sample without rows. *pipette_basis* and *overlap_strategy* are
+    passed to :func:`combine_sieve_pipette`.
 
     Raises:
         ValueError: With *no_data_message* if neither row list holds data,
             or whatever the underlying conversion raises.
     """
     if sieve_rows and pipette_rows:
-        sieve_classes, sieve_values = sieve_to_distribution(sieve_rows)
-        pipette_classes, pipette_values = pipette_to_distribution(pipette_rows)
         classes_um, values = combine_sieve_pipette(
-            sieve_classes,
-            sieve_values,
-            pipette_classes,
-            pipette_values,
+            sieve_rows,
+            pipette_rows,
+            pipette_basis=pipette_basis,
             overlap_strategy=overlap_strategy,
         )
         return classes_um, values, "combined"
@@ -497,6 +561,7 @@ def _build_record(
     group_id: str,
     sieve_rows: list[SieveRow],
     pipette_rows: list[PipetteRow],
+    pipette_basis: Literal["sample", "fines"] = "sample",
     overlap_strategy: Literal["truncate", "reject"] = "reject",
 ) -> SievePipetteRecord:
     extra_meta: dict[str, str] = {}
@@ -509,6 +574,7 @@ def _build_record(
         sieve_rows,
         pipette_rows,
         no_data_message=f"group {group_id!r} has no sieve or pipette rows.",
+        pipette_basis=pipette_basis,
         overlap_strategy=overlap_strategy,
     )
 
@@ -546,6 +612,7 @@ def write_sieve_pipette_csv(
                     "type": "sieve",
                     "mesh_um": row.mesh_um,
                     "weight_g": row.weight_g,
+                    "finer_pct": "",
                     "size_um": "",
                     "time_s": "",
                     "depth_cm": "",
@@ -559,7 +626,8 @@ def write_sieve_pipette_csv(
                     "group_id": group_id,
                     "type": "pipette",
                     "mesh_um": "",
-                    "weight_g": prow.weight_g,
+                    "weight_g": "",
+                    "finer_pct": prow.finer_pct,
                     "size_um": _csv_cell(prow.size_um),
                     "time_s": _csv_cell(prow.time_s),
                     "depth_cm": _csv_cell(prow.depth_cm),

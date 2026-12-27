@@ -53,18 +53,19 @@ The full `uv run pytest tests/ -q` aborts during collection:
 
 ### Python API
 
-Sieve and pipette weights go in a CSV with one row per weighed fraction,
-grouped by sample. The pan row carries `mesh_um=0`; pipette rows give either
-a diameter in `size_um` or the raw settling conditions, from which Stokes'
-law resolves one:
+Sieve weights and pipette draws go in a CSV with one row each, grouped by
+sample. The pan row carries `mesh_um=0`. A pipette row gives `finer_pct`, the
+percentage of the sample finer than the draw's diameter, and either the
+diameter in `size_um` or the raw settling conditions, from which Stokes' law
+resolves one:
 
 ```csv
-group_id,type,mesh_um,weight_g,size_um,time_s,depth_cm,temp_c,density_g_cm3
-S1,sieve,0,6.0,,,,,
-S1,sieve,63,20.0,,,,,
-S1,sieve,250,50.0,,,,,
-S1,pipette,,2.0,2,,,,
-S1,pipette,,3.0,20,,,,
+group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3
+S1,sieve,0,6.0,,,,,,
+S1,sieve,63,20.0,,,,,,
+S1,sieve,250,50.0,,,,,,
+S1,pipette,,,2.0,2,,,,
+S1,pipette,,,5.0,20,,,,
 ```
 
 Reading it gives one record per sample, ready for `compute_all`:
@@ -84,10 +85,10 @@ for record in read_sieve_pipette_csv("sample.csv"):
 
 ```text
 S1 combined
-  mean        4.82 phi
-  sorting     Very Poorly Sorted
-  D50         48.4 um
-  sand/silt   76.9 / 23.1 %
+  mean        3.69 phi
+  sorting     Poorly Sorted
+  D50         102.1 um
+  sand/silt   85.4 / 14.6 %
 ```
 
 Laser granulometer exports are the other way in, and produce the same
