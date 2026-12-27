@@ -39,6 +39,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the finest class and that class has no known lower boundary, the
   fractions it bounds are NaN. `compute_fractions` rejects upper boundaries
   that are not finite, positive and strictly increasing (#61)
+- `write_sieve_pipette_csv` and `write_sieve_pipette_template` write LF line
+  endings instead of CRLF. `read_sieve_pipette_csv` reads both (#65)
 
 ### Removed
 

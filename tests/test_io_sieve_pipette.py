@@ -384,6 +384,19 @@ class TestCombineSievePipette:
 class TestReadSievePipetteCsv:
     """read_sieve_pipette_csv() parses sieve/pipette/combined samples grouped by group_id."""
 
+    def test_crlf_file_reads_like_lf(self, tmp_path):
+        """Files written before #65 have CRLF line endings."""
+        lines = [
+            _HEADER,
+            "S1,sieve,0,5.0,,,,,,",
+            "S1,sieve,250,60.0,,,,,,",
+            "S1,pipette,,,3.0,16,,,,",
+        ]
+        lf, crlf = tmp_path / "lf.csv", tmp_path / "crlf.csv"
+        lf.write_bytes("\n".join(lines).encode() + b"\n")
+        crlf.write_bytes("\r\n".join(lines).encode() + b"\r\n")
+        assert read_sieve_pipette_csv(crlf)[0].values == read_sieve_pipette_csv(lf)[0].values
+
     def test_sieve_only_sample(self):
         content = (
             "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
@@ -612,6 +625,12 @@ class TestWriteSievePipetteCsvRoundTrip:
         assert records[0].sieve_rows[0].weight_g == 5.0
         assert records[0].pipette_rows[0].finer_pct == 3.0
 
+    def test_writes_lf_line_endings(self, tmp_path):
+        """Regression for #65: csv.DictWriter defaulted to CRLF."""
+        path = tmp_path / "out.csv"
+        write_sieve_pipette_csv(path, [SieveRow(mesh_um=0, weight_g=5.0)], [], group_id="S1")
+        assert b"\r" not in path.read_bytes()
+
 
 class TestSievePipetteRecordDuckTyping:
     """SievePipetteRecord exposes the same path/group_id/concentration attributes as LSRecord."""
@@ -660,6 +679,12 @@ class TestWriteSievePipetteTemplate:
             ("pipette", "", "2"),
         ]
         assert all(r["weight_g"] == "" and r["finer_pct"] == "" for r in rows)
+
+    def test_writes_lf_line_endings(self, tmp_path):
+        """Regression for #65: csv.DictWriter defaulted to CRLF."""
+        path = tmp_path / "template.csv"
+        write_sieve_pipette_template(path, ["S1"], [63], [2])
+        assert b"\r" not in path.read_bytes()
 
     def test_filled_template_reads_back(self, tmp_path):
         path = tmp_path / "template.csv"
