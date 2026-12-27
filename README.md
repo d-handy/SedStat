@@ -36,14 +36,12 @@ pip install -e ".[plot]"
 
 ```bash
 uv sync --extra plot --dev
-uv run pytest tests/test_statistics.py tests/test_classification.py tests/test_fractions.py \
-               tests/test_stokes.py tests/test_reference_distributions.py \
-               tests/test_io_beckman_coulter.py tests/test_io_sieve_pipette.py \
-               tests/test_core_extension.py -q
+uv run pytest -q
 ```
 
-The full `uv run pytest tests/ -q` aborts during collection:
-`tests/test_plotting.py` imports `sedstat.plotting`, which does not exist yet.
+`tests/test_plotting.py` is left out through `addopts` in `pyproject.toml`,
+because `sedstat.plotting` does not exist yet. `uv run pytest -q -o addopts=""`
+runs it as well.
 
 <p align="right">(<a href="#top">top</a>)</p>
 

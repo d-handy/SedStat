@@ -178,7 +178,7 @@ When filing a feature request:
 2. Run the test suite:
 
    ```bash
-   uv run pytest tests/ -q
+   uv run pytest -q
    ```
 
 SedStat has no server-side component, so there is no database or
@@ -274,7 +274,7 @@ feat: add overlap strategy to sieve/pipette merge
 Run the test suite with:
 
 ```bash
-uv run pytest tests/ -q
+uv run pytest -q
 ```
 
 Also expected to stay clean on any touched code (the pre-commit hooks run
