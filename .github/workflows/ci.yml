@@ -8,10 +8,11 @@ on:
 permissions:
   contents: read
 
+# A group holds one pending run, and a newer one replaces it. Each push to
+# main therefore gets its own group, so every commit is checked. On a pull
+# request, a newer push cancels the older run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  # Only a newer push to the same pull request cancels a run; every push to
-  # main is checked.
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
