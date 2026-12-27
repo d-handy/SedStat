@@ -8,7 +8,7 @@ mod _core {
     use sedstat_core::classification::{self, Measure, Scheme};
     use sedstat_core::fractions::{self, Fractions};
     use sedstat_core::statistics::{self, FolkWardStats, MomentStats};
-    use sedstat_core::{percentiles, stokes};
+    use sedstat_core::stokes;
 
     fn value_error(e: impl std::fmt::Display) -> PyErr {
         PyValueError::new_err(e.to_string())
@@ -54,18 +54,6 @@ mod _core {
             .map_err(value_error)
     }
 
-    #[pyfunction]
-    fn compute_percentile(cumul: Vec<f64>, boundaries_um: Vec<f64>, pct: f64) -> PyResult<f64> {
-        percentiles::compute_percentile(&cumul, &boundaries_um, pct).map_err(value_error)
-    }
-
-    /// Returns P5, P10, P16, P25, P50, P75, P84, P90, P95.
-    #[pyfunction]
-    fn compute_percentiles(cumul: Vec<f64>, boundaries_um: Vec<f64>) -> PyResult<[f64; 9]> {
-        let p = percentiles::compute_percentiles(&cumul, &boundaries_um).map_err(value_error)?;
-        Ok([p.p5, p.p10, p.p16, p.p25, p.p50, p.p75, p.p84, p.p90, p.p95])
-    }
-
     /// Returns clay, fine/medium/coarse silt, fine/medium/coarse sand, gravel.
     #[pyfunction]
     fn compute_fractions(
@@ -96,45 +84,9 @@ mod _core {
         ]
     }
 
-    /// Returns mean, std, skewness, kurtosis, as do the four functions below.
-    #[pyfunction]
-    fn moments_arithmetic(midpoints_um: Vec<f64>, values: Vec<f64>) -> PyResult<[f64; 4]> {
-        statistics::moments_arithmetic(&midpoints_um, &values)
-            .map(moment_list)
-            .map_err(value_error)
-    }
-
-    #[pyfunction]
-    fn moments_geometric(midpoints_um: Vec<f64>, values: Vec<f64>) -> PyResult<[f64; 4]> {
-        statistics::moments_geometric(&midpoints_um, &values)
-            .map(moment_list)
-            .map_err(value_error)
-    }
-
-    #[pyfunction]
-    fn moments_logarithmic(midpoints_phi: Vec<f64>, values: Vec<f64>) -> PyResult<[f64; 4]> {
-        statistics::moments_logarithmic(&midpoints_phi, &values)
-            .map(moment_list)
-            .map_err(value_error)
-    }
-
-    #[pyfunction]
-    fn folk_ward_logarithmic(cumul: Vec<f64>, phi: Vec<f64>) -> PyResult<[f64; 4]> {
-        statistics::folk_ward_logarithmic(&cumul, &phi)
-            .map(folk_ward_list)
-            .map_err(value_error)
-    }
-
-    #[pyfunction]
-    fn folk_ward_geometric(cumul: Vec<f64>, um: Vec<f64>) -> PyResult<[f64; 4]> {
-        statistics::folk_ward_geometric(&cumul, &um)
-            .map(folk_ward_list)
-            .map_err(value_error)
-    }
-
     #[pyfunction]
     #[pyo3(signature = (classes_um, values, pct, finest_lower_um=None))]
-    fn compute_percentile_from_distribution(
+    fn compute_percentile(
         classes_um: Vec<f64>,
         values: Vec<f64>,
         pct: f64,
@@ -146,7 +98,7 @@ mod _core {
 
     /// The normalised values; the arithmetic, geometric and logarithmic
     /// moments and Folk & Ward log and geo, each as mean, std, skewness,
-    /// kurtosis; P5 to P95 as in `compute_percentiles`; the fractions as in
+    /// kurtosis; P5, P10, P16, P25, P50, P75, P84, P90 and P95; the fractions as in
     /// `compute_fractions`; the descriptions as key/name pairs; and the lower
     /// boundary of the finest class with whether it was assumed.
     type AllStatistics = (

@@ -21,117 +21,6 @@ from sedstat.core.results import (
 )
 
 # ---------------------------------------------------------------------------
-# Method (a): Arithmetic method of moments  [Table IIa]
-# ---------------------------------------------------------------------------
-
-
-def moments_arithmetic(midpoints_um: np.ndarray, values: np.ndarray) -> MomentStats:
-    """Arithmetic method of moments (Table IIa).
-
-    All calculations in metric (µm) units assuming a normal distribution.
-    Seldom used in sedimentology but provided for completeness.
-
-    Raises:
-        ValueError: If *midpoints_um* and *values* differ in length.
-    """
-    mean, std, skewness, kurtosis = _core.moments_arithmetic(
-        np.asarray(midpoints_um, dtype=float).tolist(), np.asarray(values, dtype=float).tolist()
-    )
-    return MomentStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
-
-
-# ---------------------------------------------------------------------------
-# Method (b): Geometric method of moments  [Table IIb]
-# ---------------------------------------------------------------------------
-
-
-def moments_geometric(midpoints_um: np.ndarray, values: np.ndarray) -> MomentStats:
-    """Geometric method of moments (Table IIb).
-
-    Based on a log-normal distribution with metric (µm) size values.
-
-    Raises:
-        ValueError: If *midpoints_um* and *values* differ in length.
-    """
-    mean, std, skewness, kurtosis = _core.moments_geometric(
-        np.asarray(midpoints_um, dtype=float).tolist(), np.asarray(values, dtype=float).tolist()
-    )
-    return MomentStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
-
-
-# ---------------------------------------------------------------------------
-# Method (c): Logarithmic method of moments  [Table IIc]
-# ---------------------------------------------------------------------------
-
-
-def moments_logarithmic(midpoints_phi: np.ndarray, values: np.ndarray) -> MomentStats:
-    """Logarithmic method of moments (Table IIc).
-
-    Based on a log-normal distribution with phi size values.
-
-    Raises:
-        ValueError: If *midpoints_phi* and *values* differ in length.
-    """
-    mean, std, skewness, kurtosis = _core.moments_logarithmic(
-        np.asarray(midpoints_phi, dtype=float).tolist(), np.asarray(values, dtype=float).tolist()
-    )
-    return MomentStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
-
-
-# ---------------------------------------------------------------------------
-# Method (d): Folk & Ward logarithmic (phi)  [Table IId]
-# ---------------------------------------------------------------------------
-
-
-def folk_ward_logarithmic(cumul: np.ndarray, phi: np.ndarray) -> FolkWardStats:
-    """Folk & Ward (1957) graphical measures, logarithmic/phi (Table IId).
-
-    phi must be the upper-class-boundary phi values sorted fine-to-coarse
-    (i.e. phi decreasing as index increases).  cumul is % finer from the
-    fine end, so phi5 > phi95 numerically.
-
-    Raises:
-        ValueError: If *cumul* is empty or its length differs from *phi*.
-    """
-    mean, std, skewness, kurtosis = _core.folk_ward_logarithmic(
-        np.asarray(cumul, dtype=float).tolist(), np.asarray(phi, dtype=float).tolist()
-    )
-    return FolkWardStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
-
-
-# ---------------------------------------------------------------------------
-# Method (e): Folk & Ward geometric (metric)  [Table IIe]
-# ---------------------------------------------------------------------------
-
-
-def folk_ward_geometric(cumul: np.ndarray, um: np.ndarray) -> FolkWardStats:
-    """Folk & Ward graphical measures, geometric/metric (Table IIe).
-
-    Modified formulation using natural logarithms of metric (µm) percentiles.
-    Note: skewness sign convention is reversed relative to the phi method —
-    positive skewness in µm corresponds to a coarse tail (Folk & Ward Table IIe).
-
-    Percentiles are obtained via phi-space interpolation (matching
-    folk_ward_logarithmic and the standard convention of reading a
-    percentile off a cumulative curve plotted on a log size axis), then
-    converted back to µm before taking natural logs — not interpolated
-    directly in µm space, which gives a measurably different and internally
-    inconsistent result (would disagree with folk_ward_logarithmic's own
-    phi-derived percentiles for the same sample). Confirmed both
-    analytically and against a live GRADISTAT v9.1 run, which also
-    interpolates in phi/log space throughout and converts to a linear size
-    unit only at the very end.
-
-    Raises:
-        ValueError: If *cumul* is empty or its length differs from *um*.
-    """
-    mean, std, skewness, kurtosis = _core.folk_ward_geometric(
-        np.asarray(cumul, dtype=float).tolist(), np.asarray(um, dtype=float).tolist()
-    )
-    return FolkWardStats(mean=mean, std=std, skewness=skewness, kurtosis=kurtosis)
-
-
-# ---------------------------------------------------------------------------
 # Public entry point
 # ---------------------------------------------------------------------------
 
@@ -145,7 +34,8 @@ def compute_percentile(
 ) -> float:
     """Interpolate one arbitrary percentile grain diameter (µm), e.g. P1 or P99.
 
-    ``compute_all()``'s own ``result.percentiles`` only ever has the fixed
+    Interpolated linearly in phi along the cumulative curve, as GRADISTAT
+    v9.1 does. ``compute_all()``'s own ``result.percentiles`` only ever has the fixed
     GRADISTAT Table II set (P5-P95); this is the entry point for anything
     outside it. Does its own validation/normalization/anchoring — safe to
     call standalone, not just from inside ``compute_all``.
@@ -175,7 +65,7 @@ def compute_percentile(
         >>> round(compute_percentile(classes_um, values, 99.0), 1)
         933.0
     """
-    return _core.compute_percentile_from_distribution(
+    return _core.compute_percentile(
         np.asarray(classes_um, dtype=float).tolist(),
         np.asarray(values, dtype=float).tolist(),
         pct,
