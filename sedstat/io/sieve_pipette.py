@@ -603,7 +603,7 @@ def write_sieve_pipette_csv(
     """Write sieve/pipette rows to the same CSV template :func:`read_sieve_pipette_csv` reads."""
     path = Path(path)
     with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=_CSV_FIELDNAMES)
+        writer = csv.DictWriter(fh, fieldnames=_CSV_FIELDNAMES, lineterminator="\n")
         writer.writeheader()
         for row in sieve_rows:
             writer.writerow(
@@ -731,7 +731,7 @@ def write_sieve_pipette_template(
     meshes = [*sorted(meshes_um, reverse=True), 0]
     empty = {name: "" for name in _CSV_FIELDNAMES}
     with Path(path).open("x", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=_CSV_FIELDNAMES)
+        writer = csv.DictWriter(fh, fieldnames=_CSV_FIELDNAMES, lineterminator="\n")
         writer.writeheader()
         for group_id in group_ids:
             for mesh_um in meshes:
