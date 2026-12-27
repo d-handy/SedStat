@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import tempfile
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from sedstat.io.sieve_pipette import (
     read_sieve_pipette_csv,
     sieve_to_distribution,
     write_sieve_pipette_csv,
+    write_sieve_pipette_template,
 )
 
 _HEADER = "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3"
@@ -621,3 +623,92 @@ class TestSievePipetteRecordDuckTyping:
         assert rec.path == Path("sample::S1")
         assert rec.group_id == "S1"
         assert rec.concentration is None
+
+
+class TestWriteSievePipetteTemplate:
+    """write_sieve_pipette_template() writes an empty sheet the reader accepts once filled in."""
+
+    @staticmethod
+    def _fill(path: Path, weights: dict[float, float], finer: list[float]) -> None:
+        """Fill in a written template as a lab would: sieve weights and pipette values."""
+        with path.open(newline="", encoding="utf-8") as fh:
+            reader = csv.DictReader(fh)
+            fieldnames = reader.fieldnames
+            rows = list(reader)
+        draws = iter(finer)
+        for row in rows:
+            if row["type"] == "sieve":
+                row["weight_g"] = str(weights[float(row["mesh_um"])])
+            else:
+                row["finer_pct"] = str(next(draws))
+        with path.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.DictWriter(fh, fieldnames=fieldnames)
+            writer.writeheader()
+            writer.writerows(rows)
+
+    def test_layout_of_one_block(self, tmp_path):
+        path = tmp_path / "template.csv"
+        write_sieve_pipette_template(path, ["S1"], [63, 250, 125], [2, 20])
+        with path.open(newline="", encoding="utf-8") as fh:
+            rows = list(csv.DictReader(fh))
+        assert [(r["type"], r["mesh_um"], r["size_um"]) for r in rows] == [
+            ("sieve", "250", ""),
+            ("sieve", "125", ""),
+            ("sieve", "63", ""),
+            ("sieve", "0", ""),
+            ("pipette", "", "20"),
+            ("pipette", "", "2"),
+        ]
+        assert all(r["weight_g"] == "" and r["finer_pct"] == "" for r in rows)
+
+    def test_filled_template_reads_back(self, tmp_path):
+        path = tmp_path / "template.csv"
+        write_sieve_pipette_template(path, ["S1", "S2"], [250, 63], [20, 2])
+        self._fill(path, {250.0: 58.0, 63.0: 30.0, 0.0: 12.0}, [8.0, 3.0, 8.0, 3.0])
+        records = read_sieve_pipette_csv(path)
+        assert [r.group_id for r in records] == ["S1", "S2"]
+        assert records[0].method == "combined"
+        assert records[0].classes_um == [2.0, 20.0, 63.0, 250.0]
+        expected = [v / 42 * 100 for v in (3.0, 5.0, 4.0, 30.0)]
+        assert records[0].values == pytest.approx(expected, rel=1e-12)
+
+    def test_settling_times_round_trip_to_the_diameters(self, tmp_path):
+        path = tmp_path / "template.csv"
+        write_sieve_pipette_template(path, ["S1"], [63], [20, 2], depth_cm=10, temp_c=20)
+        with path.open(newline="", encoding="utf-8") as fh:
+            pipette = [r for r in csv.DictReader(fh) if r["type"] == "pipette"]
+        assert all(r["size_um"] == "" and r["density_g_cm3"] == "2.65" for r in pipette)
+        self._fill(path, {63.0: 50.0, 0.0: 50.0}, [30.0, 10.0])
+        (record,) = read_sieve_pipette_csv(path)
+        assert record.classes_um == pytest.approx([2.0, 20.0, 63.0], rel=1e-9)
+
+    def test_existing_file_is_not_overwritten(self, tmp_path):
+        path = tmp_path / "template.csv"
+        path.write_text("filled in\n", encoding="utf-8")
+        with pytest.raises(FileExistsError):
+            write_sieve_pipette_template(path, ["S1"], [63], [2])
+        assert path.read_text(encoding="utf-8") == "filled in\n"
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"group_ids": []}, "group_ids must not be empty"),
+            ({"group_ids": ["S1", "S1"]}, "group_ids holds duplicates"),
+            ({"meshes_um": []}, "meshes_um must not be empty"),
+            ({"meshes_um": [63, 63]}, "meshes_um holds duplicate"),
+            ({"meshes_um": [63, 0]}, "meshes_um must be positive"),
+            ({"pipette_diameters_um": [-2]}, "pipette_diameters_um must be positive"),
+            ({"depth_cm": 10}, "depth_cm and temp_c must be given together"),
+            ({"temp_c": 20}, "depth_cm and temp_c must be given together"),
+            ({"density_g_cm3": 2.6}, "density_g_cm3 needs depth_cm and temp_c"),
+        ],
+    )
+    def test_invalid_arguments_raise(self, tmp_path, kwargs, match):
+        args = {"group_ids": ["S1"], "meshes_um": [63], "pipette_diameters_um": [2], **kwargs}
+        with pytest.raises(ValueError, match=match):
+            write_sieve_pipette_template(tmp_path / "template.csv", **args)
+        assert not (tmp_path / "template.csv").exists()
+
+    def test_single_string_as_group_ids_raises(self, tmp_path):
+        with pytest.raises(TypeError, match="not one string"):
+            write_sieve_pipette_template(tmp_path / "t.csv", "S1", [63], [2])

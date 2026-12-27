@@ -60,7 +60,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Literal
 
-from sedstat.core.stokes import stokes_settling_diameter_um
+from sedstat.core.stokes import stokes_settling_diameter_um, stokes_settling_time_s
 
 _DEFAULT_PARTICLE_DENSITY_G_CM3 = 2.65
 
@@ -635,3 +635,108 @@ def write_sieve_pipette_csv(
                     "density_g_cm3": _csv_cell(prow.density_g_cm3),
                 }
             )
+
+
+def _check_group_ids(group_ids: Sequence[str]) -> None:
+    if isinstance(group_ids, str):
+        raise TypeError("group_ids must be a sequence of sample IDs, not one string.")
+    if not group_ids:
+        raise ValueError("group_ids must not be empty.")
+    if len(set(group_ids)) != len(group_ids):
+        raise ValueError("group_ids holds duplicates.")
+
+
+def _check_sizes(sizes_um: Sequence[float], name: str) -> None:
+    if not sizes_um:
+        raise ValueError(f"{name} must not be empty.")
+    if len(set(sizes_um)) != len(sizes_um):
+        raise ValueError(f"{name} holds duplicate sizes.")
+    bad = [d for d in sizes_um if not d > 0.0]
+    if bad:
+        raise ValueError(f"{name} must be positive; got {bad[0]}.")
+
+
+def _template_pipette_cells(
+    diameter_um: float,
+    depth_cm: float | None,
+    temp_c: float | None,
+    density_g_cm3: float | None,
+) -> dict[str, float | str]:
+    if depth_cm is None or temp_c is None:
+        return {
+            "size_um": diameter_um,
+            "time_s": "",
+            "depth_cm": "",
+            "temp_c": "",
+            "density_g_cm3": "",
+        }
+    density = density_g_cm3 if density_g_cm3 is not None else _DEFAULT_PARTICLE_DENSITY_G_CM3
+    return {
+        "size_um": "",
+        "time_s": stokes_settling_time_s(diameter_um, depth_cm, temp_c, density),
+        "depth_cm": depth_cm,
+        "temp_c": temp_c,
+        "density_g_cm3": density,
+    }
+
+
+def write_sieve_pipette_template(
+    path: str | Path,
+    group_ids: Sequence[str],
+    meshes_um: Sequence[float],
+    pipette_diameters_um: Sequence[float],
+    *,
+    depth_cm: float | None = None,
+    temp_c: float | None = None,
+    density_g_cm3: float | None = None,
+) -> None:
+    """Write an empty CSV template for :func:`read_sieve_pipette_csv` to fill in.
+
+    Each sample in *group_ids* gets one block: a row per sieve in
+    *meshes_um* from coarsest to finest, the pan (``mesh_um=0``), and a row
+    per diameter in *pipette_diameters_um* from coarsest to finest. The
+    ``weight_g`` and ``finer_pct`` cells stay empty. Sieve series differ
+    between labs, so there are no default sizes; whole-phi sieves from
+    2000 to 63 µm would be ``[2000, 1000, 500, 250, 125, 63]``.
+
+    Without *depth_cm* and *temp_c*, pipette rows get the diameter in
+    ``size_um``. With both, they get the settling time from
+    :func:`sedstat.core.stokes.stokes_settling_time_s` together with
+    ``depth_cm``, ``temp_c`` and ``density_g_cm3`` (default 2.65), so the
+    sheet shows when to draw each sample. The reader then computes the
+    diameter back with Stokes' law, which can differ from the requested one
+    in the last digits.
+
+    Raises:
+        FileExistsError: If *path* exists, so a filled-in sheet is not
+            overwritten.
+        TypeError: If *group_ids* is a single string.
+        ValueError: If *group_ids*, *meshes_um* or *pipette_diameters_um*
+            is empty or holds duplicates, a size is not positive, only one of
+            *depth_cm* and *temp_c* is given, *density_g_cm3* is given
+            without them, or the settling time cannot be computed.
+    """
+    _check_group_ids(group_ids)
+    _check_sizes(meshes_um, "meshes_um")
+    _check_sizes(pipette_diameters_um, "pipette_diameters_um")
+    if (depth_cm is None) != (temp_c is None):
+        raise ValueError("depth_cm and temp_c must be given together.")
+    if density_g_cm3 is not None and depth_cm is None:
+        raise ValueError("density_g_cm3 needs depth_cm and temp_c.")
+
+    pipette_cells = [
+        _template_pipette_cells(d, depth_cm, temp_c, density_g_cm3)
+        for d in sorted(pipette_diameters_um, reverse=True)
+    ]
+    meshes = [*sorted(meshes_um, reverse=True), 0]
+    empty = {name: "" for name in _CSV_FIELDNAMES}
+    with Path(path).open("x", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=_CSV_FIELDNAMES)
+        writer.writeheader()
+        for group_id in group_ids:
+            for mesh_um in meshes:
+                writer.writerow(
+                    {**empty, "group_id": group_id, "type": "sieve", "mesh_um": mesh_um}
+                )
+            for cells in pipette_cells:
+                writer.writerow({**empty, "group_id": group_id, "type": "pipette", **cells})

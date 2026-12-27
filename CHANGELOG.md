@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation site on GitHub Pages with an API reference built from the
   docstrings (#32)
 - Project URLs, classifiers and keywords for the PyPI page (#46)
+- `write_sieve_pipette_template` writes an empty sieve/pipette CSV for a
+  given sieve stack and set of pipette diameters, optionally with the
+  settling time of each draw (#58)
 
 ### Changed
 
