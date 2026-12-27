@@ -1,0 +1,147 @@
+name: Release build
+
+# Builds the wheels and the sdist that a release would ship and tests them
+# as installed packages. Nothing is uploaded; the files stay as artifacts of
+# the run (#68). Publishing is #47.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - pyproject.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  wheels:
+    name: Wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            manylinux: auto
+          - os: ubuntu-24.04-arm
+            manylinux: auto
+          - os: macos-latest
+          - os: macos-15-intel
+          - os: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          # Within the range pyproject.toml allows for the build backend.
+          maturin-version: v1.17.1
+          command: build
+          args: --release --out dist --compatibility pypi
+          manylinux: ${{ matrix.manylinux }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist/*.whl
+          if-no-files-found: error
+
+  sdist:
+    name: Sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b # v1.51.0
+        with:
+          maturin-version: v1.17.1
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  test-wheels:
+    name: Test wheel (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: wheels
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+        python-version: ["3.11", "3.14"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wheel-${{ matrix.os }}
+          path: dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python-version }}
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/wheel-env
+      # The tests must import the installed wheel, not the source package.
+      - run: rm -rf sedstat
+      # pytest at the version in uv.lock; numpy resolves as it would for a user.
+      - run: uv export --frozen --only-group dev --no-hashes --no-annotate --no-header -o "$RUNNER_TEMP/constraints.txt"
+      - run: uv pip install --constraints "$RUNNER_TEMP/constraints.txt" dist/*.whl pytest
+      - run: python -c "import pathlib, sedstat; p = pathlib.Path(sedstat.__file__).resolve(); assert 'site-packages' in p.parts, p"
+      # Same list as the tests job in ci.yml.
+      - run: >-
+          python -m pytest -q
+          tests/test_statistics.py
+          tests/test_classification.py
+          tests/test_fractions.py
+          tests/test_stokes.py
+          tests/test_reference_distributions.py
+          tests/test_io_beckman_coulter.py
+          tests/test_io_sieve_pipette.py
+          tests/test_core_extension.py
+          tests/test_readme.py
+
+  test-sdist:
+    name: Test sdist (ubuntu-latest, Python 3.11)
+    needs: sdist
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdist
+          path: dist
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.11"
+          activate-environment: true
+          venv-path: ${{ runner.temp }}/sdist-env
+      - run: rm -rf sedstat
+      - run: uv export --frozen --only-group dev --no-hashes --no-annotate --no-header -o "$RUNNER_TEMP/constraints.txt"
+      # Installing the sdist builds a wheel from it with the runner's Rust.
+      - run: uv pip install --constraints "$RUNNER_TEMP/constraints.txt" dist/*.tar.gz pytest
+      - run: python -c "import pathlib, sedstat; p = pathlib.Path(sedstat.__file__).resolve(); assert 'site-packages' in p.parts, p"
+      - run: >-
+          python -m pytest -q
+          tests/test_statistics.py
+          tests/test_classification.py
+          tests/test_fractions.py
+          tests/test_stokes.py
+          tests/test_reference_distributions.py
+          tests/test_io_beckman_coulter.py
+          tests/test_io_sieve_pipette.py
+          tests/test_core_extension.py
+          tests/test_readme.py
