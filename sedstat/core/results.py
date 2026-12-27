@@ -99,7 +99,15 @@ class Fractions:
 
 @dataclass
 class GrainSizeResult:
-    """Full result of a grain size analysis for one sample."""
+    """Full result of a grain size analysis for one sample.
+
+    Phi grows as grain size shrinks, so the skewness of the metric methods
+    (``arithmetic``, ``geometric``, ``folk_ward_geo``) has the opposite sign
+    to that of the phi methods (``logarithmic``, ``folk_ward_log``): a tail
+    of coarse grains is positive in µm and negative in phi. The class
+    thresholds are mirrored accordingly, so ``descriptions`` name the same
+    class for both.
+    """
 
     # Raw inputs, preserved for plotting
     classes_um: list[float]
