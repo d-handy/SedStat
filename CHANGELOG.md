@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `resolve_sieve_pipette_distribution` take a `pipette_basis` of
   `"sample"` (default) or `"fines"`. A pipette diameter equal to the
   finest mesh now counts as overlap (#57)
+- `compute_fractions` and the fractions of `compute_all` are read off the
+  cumulative curve, interpolated linearly in phi, as in GRADISTAT v9.1. A
+  class that straddles a fraction limit is split. Where a limit lies inside
+  the finest class and that class has no known lower boundary, the
+  fractions it bounds are NaN. `compute_fractions` rejects upper boundaries
+  that are not finite, positive and strictly increasing (#61)
 
 ### Removed
 
@@ -44,6 +50,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Pipette draws were read as class weights. They are now cumulative, and
   the material between the coarsest draw and the finest mesh gets its own
   class instead of being added to the coarsest pipette class (#57)
+- A class whose upper boundary lies on a fraction limit counted towards the
+  coarser fraction, so a class from 20 to 63 µm was fine sand and a class up
+  to 2 µm fine silt (#61)
 - `compute_all` and `compute_percentile` reject NaN and inf in `values` and
   `classes_um` with a message naming the argument and index; NaN in
   `classes_um` used to pass and give NaN results (#38)

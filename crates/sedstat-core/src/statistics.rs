@@ -7,7 +7,7 @@
 use std::fmt;
 
 use crate::classification::{Measure, Scheme, classify};
-use crate::fractions::{self, FractionError, Fractions};
+use crate::fractions::{self, Fractions};
 use crate::percentiles::{self, PercentileError, Percentiles, interp, phi};
 
 // Instrument exports rarely sum to exactly 100 % (vendor rounding, a partly
@@ -39,7 +39,6 @@ pub enum StatisticsError {
     },
     NotIncreasing,
     NotPositive,
-    Fraction(FractionError),
 }
 
 impl fmt::Display for StatisticsError {
@@ -82,18 +81,11 @@ impl fmt::Display for StatisticsError {
                  zero or negative. Use a small positive lower bound (e.g. 0.01) \
                  instead of 0 for an open-ended finest class."
             ),
-            Self::Fraction(e) => e.fmt(f),
         }
     }
 }
 
 impl std::error::Error for StatisticsError {}
-
-impl From<FractionError> for StatisticsError {
-    fn from(e: FractionError) -> Self {
-        Self::Fraction(e)
-    }
-}
 
 impl From<PercentileError> for StatisticsError {
     fn from(e: PercentileError) -> Self {
@@ -507,8 +499,11 @@ pub fn compute_all(
     let logarithmic = moments_logarithmic(&mid_phi, &values)?;
     let folk_ward_log = folk_ward_logarithmic(&cumul, &phi_curve)?;
     let folk_ward_geo = folk_ward_geometric(&cumul, &um)?;
-    // Fractions are assigned by upper class bound, as in GRADISTAT.
-    let fractions = fractions::compute_fractions(&upper, &values, scheme.silt_sand_boundary())?;
+    // The lower boundary of the finest class is real only if it was given or
+    // the curve starts above an empty class; otherwise it is assumed.
+    let start_known = classes_um.len() == values.len() + 1 || values[0] <= 0.0;
+    let fractions =
+        fractions::fractions_from_curve(&cumul, &um, start_known, scheme.silt_sand_boundary());
     Ok(Statistics {
         arithmetic: moments_arithmetic(&mid_um_arith, &values)?,
         descriptions: descriptions(
@@ -902,14 +897,24 @@ mod tests {
 
     #[test]
     fn scheme_sets_the_silt_sand_boundary_of_the_fractions() {
-        // A class ending at 60 µm: coarse silt with a 63 µm boundary, fine
+        // The class from 50 to 63 µm: coarse silt with a 63 µm boundary, fine
         // sand under USDA's 50 µm.
-        let classes = [20.0, 60.0];
+        let classes = [50.0, 63.0];
         let values = [100.0];
         let gradistat = compute_all(&classes, &values, Scheme::Gradistat).unwrap();
         let usda = compute_all(&classes, &values, Scheme::Usda).unwrap();
         assert_eq!(gradistat.fractions.coarse_silt, 100.0);
         assert_eq!(usda.fractions.fine_sand, 100.0);
+    }
+
+    #[test]
+    fn fractions_use_the_given_lower_boundary_only() {
+        // With n + 1 boundaries the finest class has a real lower boundary
+        // and is split at 2 µm; with upper bounds only it is not resolved.
+        let given = compute_all(&[1.0, 4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat).unwrap();
+        assert!((given.fractions.clay - 25.0).abs() < 1e-12);
+        let upper_only = compute_all(&[4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat).unwrap();
+        assert!(upper_only.fractions.clay.is_nan());
     }
 
     #[test]

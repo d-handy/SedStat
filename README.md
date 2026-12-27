@@ -88,7 +88,7 @@ S1 combined
   mean        3.69 phi
   sorting     Poorly Sorted
   D50         102.1 um
-  sand/silt   85.4 / 14.6 %
+  sand/silt   76.9 / 17.2 %
 ```
 
 Laser granulometer exports are the other way in, and produce the same
