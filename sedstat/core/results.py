@@ -29,7 +29,11 @@ class FolkWardStats:
 
 @dataclass
 class Percentiles:
-    """Percentile grain diameters in µm interpolated from the cumulative curve."""
+    """Percentile grain diameters in µm.
+
+    Interpolated linearly in phi along the cumulative curve, as GRADISTAT
+    v9.1 does.
+    """
 
     p5: float
     p10: float

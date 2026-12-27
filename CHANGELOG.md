@@ -50,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- `moments_arithmetic`, `moments_geometric`, `moments_logarithmic`,
+  `folk_ward_logarithmic` and `folk_ward_geometric` in
+  `sedstat.core.statistics`, and the module `sedstat.core.percentiles` with
+  `compute_percentile(cumul, boundaries_um, pct)` and `compute_percentiles`.
+  Nothing called them; `compute_all` and `compute_percentile` give the same
+  statistics (#70)
 - The standalone `classify_*` functions; use the `Classifier` method of the
   same name without the prefix, e.g. `Classifier(scheme).sorting_fw_log(std)`.
   `Percentiles.d10`, `d50` and `d90` and the `d10_um`, `d50_um` and `d90_um`
