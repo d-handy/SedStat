@@ -21,7 +21,7 @@ import numpy as np
 import pytest
 
 from sedstat.core.results import GrainSizeResult
-from sedstat.core.statistics import compute_all
+from sedstat.core.statistics import compute_all, compute_percentile
 
 # ---------------------------------------------------------------------------
 # Synthetic test distribution that matches the Mablethorpe L2D1 statistics
@@ -944,3 +944,54 @@ class TestBimodality:
 
         bc = bimodality_coefficient(skewness=0.0, kurtosis=2.0)
         assert bc == pytest.approx((0.0**2 + 1.0) / 2.0)
+
+
+class TestFinestLowerBoundary:
+    """finest_lower_um sets the lower boundary of the finest class (#63)."""
+
+    # Sieve data: the pan holds 10 % below 63 µm.
+    CLASSES = (63.0, 125.0, 250.0)
+    VALUES = (10.0, 45.0, 45.0)
+
+    def test_assumed_boundary_is_flagged(self):
+        result = compute_all(self.CLASSES, self.VALUES)
+        assert result.finest_lower_assumed
+        assert result.finest_lower_um == pytest.approx(63.0**2 / 125.0)
+        assert result.percentiles.p5 == pytest.approx(math.sqrt(31.752 * 63.0))
+        assert math.isnan(result.fractions.clay)
+
+    def test_given_boundary_is_used(self):
+        result = compute_all(self.CLASSES, self.VALUES, finest_lower_um=2.0)
+        assert not result.finest_lower_assumed
+        assert result.finest_lower_um == 2.0
+        assert result.percentiles.p5 == pytest.approx(math.sqrt(2.0 * 63.0))
+        assert result.fractions.clay == 0.0
+        assert result.fractions.total_silt == pytest.approx(10.0)
+        assert compute_percentile(
+            self.CLASSES, self.VALUES, 5.0, finest_lower_um=2.0
+        ) == pytest.approx(result.percentiles.p5, rel=1e-12)
+
+    def test_given_boundaries_are_not_assumed(self):
+        result = compute_all((2.0, *self.CLASSES), self.VALUES)
+        assert not result.finest_lower_assumed
+        assert result.finest_lower_um == 2.0
+
+    def test_to_dict_carries_the_boundary(self):
+        d = compute_all(self.CLASSES, self.VALUES).to_dict()
+        assert d["finest_lower_um"] == pytest.approx(31.752)
+        assert d["finest_lower_assumed"] is True
+
+    @pytest.mark.parametrize(
+        ("classes", "value", "message"),
+        [
+            (CLASSES, float("nan"), "finite and positive"),
+            (CLASSES, 0.0, "finite and positive"),
+            (CLASSES, 63.0, "must be below the upper bound"),
+            ((2.0, *CLASSES), 1.0, "cannot be combined"),
+        ],
+    )
+    def test_invalid_boundary_is_rejected(self, classes, value, message):
+        with pytest.raises(ValueError, match=message):
+            compute_all(classes, self.VALUES, finest_lower_um=value)
+        with pytest.raises(ValueError, match=message):
+            compute_percentile(classes, self.VALUES, 50.0, finest_lower_um=value)

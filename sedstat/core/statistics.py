@@ -137,7 +137,11 @@ def folk_ward_geometric(cumul: np.ndarray, um: np.ndarray) -> FolkWardStats:
 
 
 def compute_percentile(
-    classes_um: list[float] | np.ndarray, values: list[float] | np.ndarray, pct: float
+    classes_um: list[float] | np.ndarray,
+    values: list[float] | np.ndarray,
+    pct: float,
+    *,
+    finest_lower_um: float | None = None,
 ) -> float:
     """Interpolate one arbitrary percentile grain diameter (µm), e.g. P1 or P99.
 
@@ -153,6 +157,7 @@ def compute_percentile(
             ``compute_all`` takes.
         pct: The target percentile, 0-100 (e.g. ``1.0`` for P1, ``99.0``
             for P99). Not restricted to GRADISTAT's fixed P5-P95 set.
+        finest_lower_um: As for :func:`compute_all`.
 
     Returns:
         The interpolated grain diameter in µm.
@@ -161,7 +166,8 @@ def compute_percentile(
         ValueError: If either argument contains NaN or inf, if *values* is
             empty, has negative entries or sums to zero or outside 100 ± 10,
             or if *classes_um* has neither N nor N+1 entries or is not
-            strictly increasing and positive.
+            strictly increasing and positive, or if *finest_lower_um* is
+            invalid as described for :func:`compute_all`.
 
     Example:
         >>> classes_um = [63.0, 125.0, 250.0, 500.0, 1000.0]
@@ -173,6 +179,7 @@ def compute_percentile(
         np.asarray(classes_um, dtype=float).tolist(),
         np.asarray(values, dtype=float).tolist(),
         pct,
+        finest_lower_um,
     )
 
 
@@ -180,6 +187,8 @@ def compute_all(
     classes_um: list[float] | np.ndarray,
     values: list[float] | np.ndarray,
     scheme: ClassificationScheme = ClassificationScheme.GRADISTAT,
+    *,
+    finest_lower_um: float | None = None,
 ) -> GrainSizeResult:
     """Compute grain size statistics using all five methods.
 
@@ -192,16 +201,30 @@ def compute_all(
         scheme: Classification scheme used for the grain-size fraction
             boundaries and the textural descriptions (sorting, skewness,
             kurtosis, grade class).
+        finest_lower_um: Lower boundary in µm of the finest class, when
+            *classes_um* holds upper bounds only. Without it, the boundary is
+            assumed to lie one class width below the finest upper bound, in
+            phi (``upper[0]**2 / upper[1]``; half the upper bound for a
+            single class). This is a SedStat convention without a literature
+            source, and percentiles, Folk and Ward statistics and moments
+            that fall into the finest class depend on it; GRADISTAT v9.1
+            handles the pan differently (see :doc:`gradistat`). Passing N+1
+            boundaries gives the real lower boundary instead.
 
     Returns:
         GrainSizeResult: Dataclass with results for all five methods,
         percentiles, fractions, and textural descriptions.
+        ``finest_lower_assumed`` is true when the statistics depend on the
+        assumed lower boundary; fractions with a limit inside that class are
+        then NaN.
 
     Raises:
         ValueError: If either argument contains NaN or inf, if *values* is
             empty, has negative entries or sums to zero or outside 100 ± 10,
             or if *classes_um* has neither N nor N+1 entries or is not
-            strictly increasing and positive.
+            strictly increasing and positive, or if *finest_lower_um* is not
+            finite and positive, not below the finest upper bound, or given
+            together with N+1 boundaries.
 
     Example:
         >>> classes_um = [63.0, 125.0, 250.0, 500.0, 1000.0]
@@ -211,8 +234,11 @@ def compute_all(
         168.2
     """
     classes_arr: np.ndarray = np.asarray(classes_um, dtype=float)
-    normalized, methods, pct_values, frac_values, desc = _core.compute_all(
-        classes_arr.tolist(), np.asarray(values, dtype=float).tolist(), scheme.name
+    normalized, methods, pct_values, frac_values, desc, finest = _core.compute_all(
+        classes_arr.tolist(),
+        np.asarray(values, dtype=float).tolist(),
+        scheme.name,
+        finest_lower_um,
     )
     arith, geo, log_ = (MomentStats(*m) for m in methods[:3])
     fw_log, fw_geo = (FolkWardStats(*m) for m in methods[3:])
@@ -227,6 +253,8 @@ def compute_all(
         folk_ward_geo=fw_geo,
         percentiles=Percentiles(*pct_values),
         fractions=Fractions(*frac_values),
+        finest_lower_um=finest[0],
+        finest_lower_assumed=finest[1],
         descriptions=dict(desc),
         scheme=scheme,
     )

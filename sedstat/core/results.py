@@ -124,6 +124,11 @@ class GrainSizeResult:
     percentiles: Percentiles
     fractions: Fractions
 
+    # Lower boundary in µm of the finest class, and whether the statistics
+    # depend on a boundary compute_all() assumed instead of one it was given
+    finest_lower_um: float
+    finest_lower_assumed: bool
+
     # Textural descriptions (set by classification module)
     descriptions: dict[str, str | None] = field(default_factory=dict[str, str | None])
     # Which classification scheme produced the descriptions
@@ -132,9 +137,9 @@ class GrainSizeResult:
     def to_dict(self) -> dict[str, float | str | None]:
         """Flat dict suitable for a DataFrame row.
 
-        Every value is a float except the ``desc_*`` entries, which carry the
-        classification strings from ``descriptions``, or ``None`` where the
-        statistic is NaN.
+        Every value is a float except ``finest_lower_assumed``, a bool, and
+        the ``desc_*`` entries, which carry the classification strings from
+        ``descriptions``, or ``None`` where the statistic is NaN.
         """
         return {
             # Arithmetic
@@ -190,6 +195,9 @@ class GrainSizeResult:
             "gravel_pct": self.fractions.gravel,
             "total_silt_pct": self.fractions.total_silt,
             "total_sand_pct": self.fractions.total_sand,
+            # Lower boundary of the finest class
+            "finest_lower_um": self.finest_lower_um,
+            "finest_lower_assumed": self.finest_lower_assumed,
             # Descriptions
             **{f"desc_{k}": v for k, v in self.descriptions.items()},
         }

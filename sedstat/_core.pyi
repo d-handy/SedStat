@@ -17,12 +17,23 @@ def moments_logarithmic(midpoints_phi: list[float], values: list[float]) -> list
 def folk_ward_logarithmic(cumul: list[float], phi: list[float]) -> list[float]: ...
 def folk_ward_geometric(cumul: list[float], um: list[float]) -> list[float]: ...
 def compute_percentile_from_distribution(
-    classes_um: list[float], values: list[float], pct: float
+    classes_um: list[float],
+    values: list[float],
+    pct: float,
+    finest_lower_um: float | None = None,
 ) -> float: ...
 def compute_all(
-    classes_um: list[float], values: list[float], scheme: str
+    classes_um: list[float],
+    values: list[float],
+    scheme: str,
+    finest_lower_um: float | None = None,
 ) -> tuple[
-    list[float], list[list[float]], list[float], list[float], list[tuple[str, str | None]]
+    list[float],
+    list[list[float]],
+    list[float],
+    list[float],
+    list[tuple[str, str | None]],
+    tuple[float, bool],
 ]: ...
 def classify(measure: str, value: float, scheme: str) -> str | None: ...
 def sorting_class_names(scheme: str) -> list[str]: ...

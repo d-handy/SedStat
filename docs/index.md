@@ -10,6 +10,7 @@
 :hidden:
 
 api
+gradistat
 REFERENCES
 changelog
 contributing

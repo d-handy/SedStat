@@ -133,34 +133,42 @@ mod _core {
     }
 
     #[pyfunction]
+    #[pyo3(signature = (classes_um, values, pct, finest_lower_um=None))]
     fn compute_percentile_from_distribution(
         classes_um: Vec<f64>,
         values: Vec<f64>,
         pct: f64,
+        finest_lower_um: Option<f64>,
     ) -> PyResult<f64> {
-        statistics::compute_percentile(&classes_um, &values, pct).map_err(value_error)
+        statistics::compute_percentile(&classes_um, &values, pct, finest_lower_um)
+            .map_err(value_error)
     }
 
     /// The normalised values; the arithmetic, geometric and logarithmic
     /// moments and Folk & Ward log and geo, each as mean, std, skewness,
     /// kurtosis; P5 to P95 as in `compute_percentiles`; the fractions as in
-    /// `compute_fractions`; and the descriptions as key/name pairs.
+    /// `compute_fractions`; the descriptions as key/name pairs; and the lower
+    /// boundary of the finest class with whether it was assumed.
     type AllStatistics = (
         Vec<f64>,
         [[f64; 4]; 5],
         [f64; 9],
         [f64; 8],
         Vec<(&'static str, Option<&'static str>)>,
+        (f64, bool),
     );
 
     #[pyfunction]
+    #[pyo3(signature = (classes_um, values, scheme, finest_lower_um=None))]
     fn compute_all(
         classes_um: Vec<f64>,
         values: Vec<f64>,
         scheme: &str,
+        finest_lower_um: Option<f64>,
     ) -> PyResult<AllStatistics> {
         let scheme: Scheme = scheme.parse().map_err(value_error)?;
-        let s = statistics::compute_all(&classes_um, &values, scheme).map_err(value_error)?;
+        let s = statistics::compute_all(&classes_um, &values, scheme, finest_lower_um)
+            .map_err(value_error)?;
         let p = s.percentiles;
         Ok((
             s.values,
@@ -174,6 +182,7 @@ mod _core {
             [p.p5, p.p10, p.p16, p.p25, p.p50, p.p75, p.p84, p.p90, p.p95],
             fraction_list(s.fractions),
             s.descriptions,
+            (s.finest_lower_um, s.finest_lower_assumed),
         ))
     }
 
