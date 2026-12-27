@@ -100,18 +100,7 @@ jobs:
       - run: uv export --frozen --only-group dev --no-hashes --no-annotate --no-header -o "$RUNNER_TEMP/constraints.txt"
       - run: uv pip install --constraints "$RUNNER_TEMP/constraints.txt" dist/*.whl pytest
       - run: python -c "import pathlib, sedstat; p = pathlib.Path(sedstat.__file__).resolve(); assert 'site-packages' in p.parts, p"
-      # Same list as the tests job in ci.yml.
-      - run: >-
-          python -m pytest -q
-          tests/test_statistics.py
-          tests/test_classification.py
-          tests/test_fractions.py
-          tests/test_stokes.py
-          tests/test_reference_distributions.py
-          tests/test_io_beckman_coulter.py
-          tests/test_io_sieve_pipette.py
-          tests/test_core_extension.py
-          tests/test_readme.py
+      - run: python -m pytest -q
 
   test-sdist:
     name: Test sdist (ubuntu-latest, Python 3.11)
@@ -134,14 +123,4 @@ jobs:
       # Installing the sdist builds a wheel from it with the runner's Rust.
       - run: uv pip install --constraints "$RUNNER_TEMP/constraints.txt" dist/*.tar.gz pytest
       - run: python -c "import pathlib, sedstat; p = pathlib.Path(sedstat.__file__).resolve(); assert 'site-packages' in p.parts, p"
-      - run: >-
-          python -m pytest -q
-          tests/test_statistics.py
-          tests/test_classification.py
-          tests/test_fractions.py
-          tests/test_stokes.py
-          tests/test_reference_distributions.py
-          tests/test_io_beckman_coulter.py
-          tests/test_io_sieve_pipette.py
-          tests/test_core_extension.py
-          tests/test_readme.py
+      - run: python -m pytest -q

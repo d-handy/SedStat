@@ -103,6 +103,12 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 # each time a module lands.
 known-first-party = ["sedstat"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# sedstat.plotting does not exist yet. Drop the --ignore in the pull request
+# that adds it; `pytest -o addopts=""` runs the file anyway.
+addopts = ["--ignore=tests/test_plotting.py"]
+
 [tool.mypy]
 python_version = "3.11"
 

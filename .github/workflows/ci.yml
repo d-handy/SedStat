@@ -44,19 +44,7 @@ jobs:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked --extra plot --dev
-      # Test files of finished modules only. Add a module's test file here
-      # and in release.yml in the same pull request that adds the module.
-      - run: >-
-          uv run pytest -q
-          tests/test_statistics.py
-          tests/test_classification.py
-          tests/test_fractions.py
-          tests/test_stokes.py
-          tests/test_reference_distributions.py
-          tests/test_io_beckman_coulter.py
-          tests/test_io_sieve_pipette.py
-          tests/test_core_extension.py
-          tests/test_readme.py
+      - run: uv run pytest -q
 
   full-suite:
     name: Full suite including planned modules (informational)
@@ -75,7 +63,7 @@ jobs:
         continue-on-error: true
         run: |
           set -o pipefail
-          uv run pytest -q --continue-on-collection-errors 2>&1 | tee pytest.log
+          uv run pytest -q -o addopts="" --continue-on-collection-errors 2>&1 | tee pytest.log
       - name: Write summary
         if: always()
         run: |
