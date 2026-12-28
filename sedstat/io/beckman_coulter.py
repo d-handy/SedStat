@@ -57,10 +57,10 @@ class LSRecord:
     device_median_um: float | None = None
     device_std_um: float | None = None
     device_skew: float | None = None
-    device_kurtosis: float | None = None
-    device_fw_mean_um: float | None = None
-    device_fw_median_um: float | None = None
-    device_fw_std: float | None = None
+    device_excess_kurtosis: float | None = None  # kurtosis − 3, as the device reports it
+    device_fw_mean_phi: float | None = None
+    device_fw_median_phi: float | None = None
+    device_fw_std_phi: float | None = None
     device_fw_skew: float | None = None
     device_fw_kurt: float | None = None
 
@@ -73,10 +73,10 @@ _STAT_KEYS = {
     "Median": "device_median_um",
     "SD": "device_std_um",
     "Skew": "device_skew",
-    "Kurtosis": "device_kurtosis",
-    "FWMean": "device_fw_mean_um",
-    "FWMedian": "device_fw_median_um",
-    "FWSD": "device_fw_std",
+    "Kurtosis": "device_excess_kurtosis",
+    "FWMean": "device_fw_mean_phi",
+    "FWMedian": "device_fw_median_phi",
+    "FWSD": "device_fw_std_phi",
     "FWSkew": "device_fw_skew",
     "FWKurt": "device_fw_kurt",
 }

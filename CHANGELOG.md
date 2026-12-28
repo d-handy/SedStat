@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `LSRecord` names the device statistics by the unit the instrument writes:
+  `device_fw_mean_um`, `device_fw_median_um` and `device_fw_std` become
+  `device_fw_mean_phi`, `device_fw_median_phi` and `device_fw_std_phi`, and
+  `device_kurtosis` becomes `device_excess_kurtosis`, since the instrument
+  reports kurtosis − 3. The old names are gone (#95)
+
 ### Fixed
 
 - `read_ls_file` put every Beckman Coulter LS channel one channel too fine.

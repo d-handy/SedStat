@@ -46,6 +46,7 @@ def _make_av_content(
             "Mode= 16.0\n"
             "Median= 17.2\n"
             "SD= 2.4\n"
+            "Kurtosis= 0.7\n"
             "FWMean= 6.3\n"
             "FWMedian= 6.1\n"
             "FWSD= 1.8\n"
@@ -240,10 +241,17 @@ class TestDeviceStats:
         assert abs(self.rec.device_mean_um - 18.5) < 1e-6
 
     def test_fw_mean_parsed(self):
-        assert abs(self.rec.device_fw_mean_um - 6.3) < 1e-6
+        assert abs(self.rec.device_fw_mean_phi - 6.3) < 1e-6
 
     def test_fw_std_parsed(self):
-        assert abs(self.rec.device_fw_std - 1.8) < 1e-6
+        assert abs(self.rec.device_fw_std_phi - 1.8) < 1e-6
+
+    def test_fields_carry_the_device_units(self):
+        """FWMean, FWMedian and FWSD are in phi, Kurtosis is excess kurtosis (#95)."""
+        assert self.rec.device_fw_median_phi == pytest.approx(6.1)
+        assert self.rec.device_excess_kurtosis == pytest.approx(0.7)
+        for old in ("device_fw_mean_um", "device_fw_median_um", "device_fw_std", "device_kurtosis"):
+            assert not hasattr(self.rec, old)
 
 
 class TestMissingSizeStats:
@@ -253,7 +261,7 @@ class TestMissingSizeStats:
         p = _write_temp_av(_make_av_content(include_sizestats=False))
         rec = read_ls_file(p)
         assert rec.device_mean_um is None
-        assert rec.device_fw_mean_um is None
+        assert rec.device_fw_mean_phi is None
 
 
 # ---------------------------------------------------------------------------
