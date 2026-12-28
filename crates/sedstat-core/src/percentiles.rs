@@ -1,11 +1,13 @@
 //! Percentile grain diameters interpolated from a cumulative curve.
 
 use std::fmt;
+use std::str::FromStr;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PercentileError {
     Empty,
     LengthMismatch,
+    UnknownInterpolation(String),
 }
 
 impl fmt::Display for PercentileError {
@@ -15,11 +17,65 @@ impl fmt::Display for PercentileError {
             Self::LengthMismatch => {
                 write!(f, "cumul and boundaries_um must have the same length.")
             }
+            Self::UnknownInterpolation(name) => {
+                write!(f, "Unknown percentile interpolation {name:?}.")
+            }
         }
     }
 }
 
 impl std::error::Error for PercentileError {}
+
+/// Size axis along which the cumulative curve is interpolated within a class.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PercentileInterpolation {
+    /// Linear in phi, as GRADISTAT v9.1 does.
+    Phi,
+    /// Linear in µm, as the Beckman Coulter LS 13 320 software does.
+    Um,
+}
+
+impl FromStr for PercentileInterpolation {
+    type Err = PercentileError;
+
+    /// Parses the member name of the Python `PercentileInterpolation`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "PHI" => Ok(Self::Phi),
+            "UM" => Ok(Self::Um),
+            _ => Err(PercentileError::UnknownInterpolation(s.to_string())),
+        }
+    }
+}
+
+impl PercentileInterpolation {
+    /// Phi at percentile `pct` of the curve given by `cumul` and the matching
+    /// `boundaries_um` and `boundaries_phi`.
+    pub(crate) fn phi_at(
+        self,
+        pct: f64,
+        cumul: &[f64],
+        boundaries_um: &[f64],
+        boundaries_phi: &[f64],
+    ) -> f64 {
+        match self {
+            Self::Phi => interp(pct, cumul, boundaries_phi),
+            Self::Um => phi(interp(pct, cumul, boundaries_um)),
+        }
+    }
+
+    /// Cumulative percentage finer than `limit_um` on the curve given by
+    /// increasing `boundaries_um` and the matching `cumul`.
+    pub(crate) fn finer_than(self, limit_um: f64, boundaries_um: &[f64], cumul: &[f64]) -> f64 {
+        match self {
+            Self::Phi => {
+                let neg_phi: Vec<f64> = boundaries_um.iter().map(|&d| -phi(d)).collect();
+                interp(-phi(limit_um), &neg_phi, cumul)
+            }
+            Self::Um => interp(limit_um, boundaries_um, cumul),
+        }
+    }
+}
 
 /// The GRADISTAT Table II percentile set, diameters in µm.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,14 +132,15 @@ pub(crate) fn interp(x: f64, xp: &[f64], fp: &[f64]) -> f64 {
 
 /// Grain diameter in µm at percentile `pct` (0–100) of the cumulative curve.
 ///
-/// Interpolates in phi, i.e. on a logarithmic size axis. `cumul` holds
-/// cumulative percentages and `boundaries_um` the matching class
-/// boundaries; start both with the lower bound of the first class at 0 %,
-/// otherwise percentiles inside the first class clamp to its upper bound.
+/// `cumul` holds cumulative percentages and `boundaries_um` the matching
+/// class boundaries; start both with the lower bound of the first class at
+/// 0 %, otherwise percentiles inside the first class clamp to its upper
+/// bound. `interpolation` sets the size axis within a class.
 pub fn compute_percentile(
     cumul: &[f64],
     boundaries_um: &[f64],
     pct: f64,
+    interpolation: PercentileInterpolation,
 ) -> Result<f64, PercentileError> {
     if cumul.is_empty() {
         return Err(PercentileError::Empty);
@@ -91,17 +148,22 @@ pub fn compute_percentile(
     if cumul.len() != boundaries_um.len() {
         return Err(PercentileError::LengthMismatch);
     }
-    let phi_bounds: Vec<f64> = boundaries_um.iter().map(|&b| phi(b)).collect();
-    let phi_val = interp(pct, cumul, &phi_bounds);
-    Ok(1000.0 * 2f64.powf(-phi_val))
+    Ok(match interpolation {
+        PercentileInterpolation::Phi => {
+            let phi_bounds: Vec<f64> = boundaries_um.iter().map(|&b| phi(b)).collect();
+            1000.0 * 2f64.powf(-interp(pct, cumul, &phi_bounds))
+        }
+        PercentileInterpolation::Um => interp(pct, cumul, boundaries_um),
+    })
 }
 
 /// The GRADISTAT Table II percentile set; see [`compute_percentile`].
 pub fn compute_percentiles(
     cumul: &[f64],
     boundaries_um: &[f64],
+    interpolation: PercentileInterpolation,
 ) -> Result<Percentiles, PercentileError> {
-    let p = |pct| compute_percentile(cumul, boundaries_um, pct);
+    let p = |pct| compute_percentile(cumul, boundaries_um, pct, interpolation);
     Ok(Percentiles {
         p5: p(5.0)?,
         p10: p(10.0)?,
@@ -125,8 +187,52 @@ mod tests {
         // on a log axis the diameter is 10^1.75 = 56.23 µm.
         let cumul = [0.0, 20.0, 60.0, 100.0];
         let bounds = [1.0, 10.0, 100.0, 1000.0];
-        let d = compute_percentile(&cumul, &bounds, 50.0).unwrap();
+        let d = compute_percentile(&cumul, &bounds, 50.0, PercentileInterpolation::Phi).unwrap();
         assert!((d - 10f64.powf(1.75)).abs() < 1e-9, "{d}");
+    }
+
+    #[test]
+    fn interpolates_in_um_between_boundaries() {
+        // 50 % of a curve from 0 % at 8 µm to 100 % at 16 µm: halfway in µm
+        // is 12 µm, halfway in phi sqrt(8 * 16) = 11.31 µm.
+        let cumul = [0.0, 100.0];
+        let bounds = [8.0, 16.0];
+        let um = compute_percentile(&cumul, &bounds, 50.0, PercentileInterpolation::Um).unwrap();
+        let phi = compute_percentile(&cumul, &bounds, 50.0, PercentileInterpolation::Phi).unwrap();
+        assert!((um - 12.0).abs() < 1e-12, "{um}");
+        assert!((phi - 128f64.sqrt()).abs() < 1e-12, "{phi}");
+    }
+
+    #[test]
+    fn interpolations_agree_on_boundaries() {
+        let cumul = [0.0, 20.0, 60.0, 100.0];
+        let bounds = [1.0, 10.0, 100.0, 1000.0];
+        for pct in [0.0, 20.0, 60.0, 100.0] {
+            let um = compute_percentile(&cumul, &bounds, pct, PercentileInterpolation::Um).unwrap();
+            let phi =
+                compute_percentile(&cumul, &bounds, pct, PercentileInterpolation::Phi).unwrap();
+            assert!((um - phi).abs() < 1e-9 * um, "P{pct}: {um} vs {phi}");
+        }
+    }
+
+    #[test]
+    fn finer_than_inverts_the_interpolation() {
+        let cumul = [0.0, 100.0];
+        let bounds = [8.0, 16.0];
+        let um = PercentileInterpolation::Um.finer_than(12.0, &bounds, &cumul);
+        let phi = PercentileInterpolation::Phi.finer_than(128f64.sqrt(), &bounds, &cumul);
+        assert!((um - 50.0).abs() < 1e-12, "{um}");
+        assert!((phi - 50.0).abs() < 1e-12, "{phi}");
+    }
+
+    #[test]
+    fn parses_the_python_member_names() {
+        assert_eq!("PHI".parse(), Ok(PercentileInterpolation::Phi));
+        assert_eq!("UM".parse(), Ok(PercentileInterpolation::Um));
+        assert_eq!(
+            "um".parse::<PercentileInterpolation>(),
+            Err(PercentileError::UnknownInterpolation("um".to_string()))
+        );
     }
 
     #[test]
@@ -134,7 +240,7 @@ mod tests {
         let cumul = [0.0, 20.0, 60.0, 100.0];
         let bounds = [1.0, 10.0, 100.0, 1000.0];
         for (pct, um) in [(0.0, 1.0), (20.0, 10.0), (60.0, 100.0), (100.0, 1000.0)] {
-            let d = compute_percentile(&cumul, &bounds, pct).unwrap();
+            let d = compute_percentile(&cumul, &bounds, pct, PercentileInterpolation::Phi).unwrap();
             assert!((d - um).abs() < 1e-9 * um, "P{pct}: {d}");
         }
     }
@@ -143,8 +249,17 @@ mod tests {
     fn clamps_outside_the_curve() {
         let cumul = [10.0, 50.0, 90.0];
         let bounds = [2.0, 20.0, 200.0];
-        assert!((compute_percentile(&cumul, &bounds, 1.0).unwrap() - 2.0).abs() < 1e-12);
-        assert!((compute_percentile(&cumul, &bounds, 99.0).unwrap() - 200.0).abs() < 1e-9);
+        assert!(
+            (compute_percentile(&cumul, &bounds, 1.0, PercentileInterpolation::Phi).unwrap() - 2.0)
+                .abs()
+                < 1e-12
+        );
+        assert!(
+            (compute_percentile(&cumul, &bounds, 99.0, PercentileInterpolation::Phi).unwrap()
+                - 200.0)
+                .abs()
+                < 1e-9
+        );
     }
 
     #[test]
@@ -153,24 +268,30 @@ mod tests {
         // upper end of that class (100 µm), not its lower end (10 µm).
         let cumul = [0.0, 20.0, 20.0, 100.0];
         let bounds = [1.0, 10.0, 100.0, 1000.0];
-        let d = compute_percentile(&cumul, &bounds, 20.0).unwrap();
+        let d = compute_percentile(&cumul, &bounds, 20.0, PercentileInterpolation::Phi).unwrap();
         assert!((d - 100.0).abs() < 1e-9, "{d}");
     }
 
     #[test]
     fn nan_percentile_gives_nan() {
-        let d = compute_percentile(&[0.0, 100.0], &[1.0, 10.0], f64::NAN).unwrap();
+        let d = compute_percentile(
+            &[0.0, 100.0],
+            &[1.0, 10.0],
+            f64::NAN,
+            PercentileInterpolation::Phi,
+        )
+        .unwrap();
         assert!(d.is_nan());
     }
 
     #[test]
     fn rejects_empty_and_mismatched_input() {
         assert_eq!(
-            compute_percentile(&[], &[], 50.0),
+            compute_percentile(&[], &[], 50.0, PercentileInterpolation::Phi),
             Err(PercentileError::Empty)
         );
         assert_eq!(
-            compute_percentile(&[0.0, 100.0], &[1.0], 50.0),
+            compute_percentile(&[0.0, 100.0], &[1.0], 50.0, PercentileInterpolation::Phi),
             Err(PercentileError::LengthMismatch)
         );
     }
@@ -179,9 +300,12 @@ mod tests {
     fn percentile_set_is_increasing_for_a_valid_curve() {
         let cumul = [0.0, 5.0, 30.0, 70.0, 95.0, 100.0];
         let bounds = [1.0, 4.0, 16.0, 63.0, 250.0, 1000.0];
-        let p = compute_percentiles(&cumul, &bounds).unwrap();
+        let p = compute_percentiles(&cumul, &bounds, PercentileInterpolation::Phi).unwrap();
         let v = [p.p5, p.p10, p.p16, p.p25, p.p50, p.p75, p.p84, p.p90, p.p95];
         assert!(v.windows(2).all(|w| w[0] < w[1]), "{v:?}");
-        assert_eq!(p.p50, compute_percentile(&cumul, &bounds, 50.0).unwrap());
+        assert_eq!(
+            p.p50,
+            compute_percentile(&cumul, &bounds, 50.0, PercentileInterpolation::Phi).unwrap()
+        );
     }
 }

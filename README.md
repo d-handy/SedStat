@@ -206,6 +206,14 @@ record = read_ls_file("sample.$av")
 result = compute_all(record.classes_um, record.values)
 ```
 
+The instrument software interpolates percentiles in µm and takes the
+logarithmic channel centre for the arithmetic moments. To compare with the
+`device_*` statistics in `record`, pass
+`percentile_interpolation=PercentileInterpolation.UM` and
+`arithmetic_midpoint=ArithmeticMidpoint.LOGARITHMIC` (both from
+`sedstat.core`); the [documentation](https://d-handy.github.io/SedStat/gradistat.html)
+lists the differences.
+
 The classification scheme is selectable: `compute_all(..., scheme=ClassificationScheme.USDA)`
 moves the silt/sand boundary to 50 µm, and `ISO14688` adds that standard's
 subdivisions of the coarse end.

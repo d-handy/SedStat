@@ -12,6 +12,7 @@ import numpy as np
 
 from sedstat import _core
 from sedstat.core.classification import ClassificationScheme
+from sedstat.core.conventions import ArithmeticMidpoint, PercentileInterpolation
 from sedstat.core.results import (
     FolkWardStats,
     Fractions,
@@ -31,11 +32,12 @@ def compute_percentile(
     pct: float,
     *,
     finest_lower_um: float | None = None,
+    percentile_interpolation: PercentileInterpolation = PercentileInterpolation.PHI,
 ) -> float:
     """Interpolate one arbitrary percentile grain diameter (µm), e.g. P1 or P99.
 
-    Interpolated linearly in phi along the cumulative curve, as GRADISTAT
-    v9.1 does. ``compute_all()``'s own ``result.percentiles`` only ever has the fixed
+    Interpolated linearly along the cumulative curve, in phi by default as
+    GRADISTAT v9.1 does. ``compute_all()``'s own ``result.percentiles`` only ever has the fixed
     GRADISTAT Table II set (P5-P95); this is the entry point for anything
     outside it. Does its own validation/normalization/anchoring — safe to
     call standalone, not just from inside ``compute_all``.
@@ -48,6 +50,7 @@ def compute_percentile(
         pct: The target percentile, 0-100 (e.g. ``1.0`` for P1, ``99.0``
             for P99). Not restricted to GRADISTAT's fixed P5-P95 set.
         finest_lower_um: As for :func:`compute_all`.
+        percentile_interpolation: As for :func:`compute_all`.
 
     Returns:
         The interpolated grain diameter in µm.
@@ -70,6 +73,7 @@ def compute_percentile(
         np.asarray(values, dtype=float).tolist(),
         pct,
         finest_lower_um,
+        percentile_interpolation.name,
     )
 
 
@@ -79,6 +83,8 @@ def compute_all(
     scheme: ClassificationScheme = ClassificationScheme.GRADISTAT,
     *,
     finest_lower_um: float | None = None,
+    percentile_interpolation: PercentileInterpolation = PercentileInterpolation.PHI,
+    arithmetic_midpoint: ArithmeticMidpoint = ArithmeticMidpoint.ARITHMETIC,
 ) -> GrainSizeResult:
     """Compute grain size statistics using all five methods.
 
@@ -100,6 +106,15 @@ def compute_all(
             that fall into the finest class depend on it; GRADISTAT v9.1
             handles the pan differently (see :doc:`gradistat`). Passing N+1
             boundaries gives the real lower boundary instead.
+        percentile_interpolation: Size axis along which the cumulative curve
+            is interpolated within a class, for the percentiles, the Folk and
+            Ward statistics and the fractions. ``PHI`` (linear in phi) follows
+            GRADISTAT v9.1; ``UM`` (linear in µm) reproduces the Beckman
+            Coulter LS 13 320 software (see :doc:`gradistat`).
+        arithmetic_midpoint: Class midpoint of the arithmetic method of
+            moments. ``ARITHMETIC``, the mean of the class boundaries, follows
+            Blott & Pye (2001); ``LOGARITHMIC``, their geometric mean, is the
+            channel centre the LS 13 320 software uses.
 
     Returns:
         GrainSizeResult: Dataclass with results for all five methods,
@@ -129,6 +144,8 @@ def compute_all(
         np.asarray(values, dtype=float).tolist(),
         scheme.name,
         finest_lower_um,
+        percentile_interpolation.name,
+        arithmetic_midpoint.name,
     )
     arith, geo, log_ = (MomentStats(*m) for m in methods[:3])
     fw_log, fw_geo = (FolkWardStats(*m) for m in methods[3:])
@@ -147,4 +164,6 @@ def compute_all(
         finest_lower_assumed=finest[1],
         descriptions=dict(desc),
         scheme=scheme,
+        percentile_interpolation=percentile_interpolation,
+        arithmetic_midpoint=arithmetic_midpoint,
     )

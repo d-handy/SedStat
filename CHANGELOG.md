@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `percentile_interpolation` and `arithmetic_midpoint` in `compute_all`, and
+  `percentile_interpolation` in `compute_percentile`. `PercentileInterpolation.UM`
+  interpolates the cumulative curve in µm instead of phi, for the
+  percentiles, the Folk & Ward statistics and the fractions;
+  `ArithmeticMidpoint.LOGARITHMIC` takes the geometric mean of the class
+  boundaries as midpoint of the arithmetic moments. Together they reproduce
+  the statistics of the Beckman Coulter LS 13 320 software. The defaults
+  keep the GRADISTAT results. `GrainSizeResult` and `to_dict()` record both
+  settings, and the docs page on GRADISTAT now also covers the LS 13 320
+  software (#100)
+
 ### Changed
 
 - `LSRecord` names the device statistics by the unit the instrument writes:

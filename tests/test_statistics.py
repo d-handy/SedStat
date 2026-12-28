@@ -20,6 +20,7 @@ from typing import ClassVar
 import numpy as np
 import pytest
 
+from sedstat.core.conventions import ArithmeticMidpoint, PercentileInterpolation
 from sedstat.core.results import GrainSizeResult
 from sedstat.core.statistics import compute_all, compute_percentile
 
@@ -1000,3 +1001,55 @@ def test_metric_and_phi_skewness_have_opposite_signs():
     assert result.descriptions["geo_skewness"] == result.descriptions["log_skewness"]
     assert result.descriptions["fw_geo_skewness"] == result.descriptions["fw_log_skewness"]
     assert result.descriptions["fw_log_skewness"] == "Very Coarse Skewed"
+
+
+class TestConventions:
+    """percentile_interpolation and arithmetic_midpoint (#100), checked by hand."""
+
+    CLASSES: ClassVar[list[float]] = [40.0, 80.0]
+
+    def test_defaults_are_phi_and_arithmetic(self):
+        r = compute_all([8.0, 16.0, 32.0], [30.0, 70.0])
+        assert r.percentile_interpolation is PercentileInterpolation.PHI
+        assert r.arithmetic_midpoint is ArithmeticMidpoint.ARITHMETIC
+        assert r == compute_all(
+            [8.0, 16.0, 32.0],
+            [30.0, 70.0],
+            percentile_interpolation=PercentileInterpolation.PHI,
+            arithmetic_midpoint=ArithmeticMidpoint.ARITHMETIC,
+        )
+
+    def test_um_interpolation(self):
+        # Halfway through 40-80 µm is 60 µm in µm and sqrt(3200) in phi; the
+        # share below 63 µm is 23/40 in µm and log2(63/40) in phi.
+        um = compute_all(self.CLASSES, [100.0], percentile_interpolation=PercentileInterpolation.UM)
+        phi = compute_all(self.CLASSES, [100.0])
+        assert um.percentiles.p50 == pytest.approx(60.0, rel=1e-12)
+        assert phi.percentiles.p50 == pytest.approx(math.sqrt(3200.0), rel=1e-12)
+        assert um.fractions.coarse_silt == pytest.approx(57.5, rel=1e-12)
+        assert phi.fractions.coarse_silt == pytest.approx(100 * math.log2(63 / 40), rel=1e-12)
+        assert compute_percentile(
+            self.CLASSES, [100.0], 50.0, percentile_interpolation=PercentileInterpolation.UM
+        ) == pytest.approx(60.0, rel=1e-12)
+
+    def test_logarithmic_midpoint(self):
+        log = compute_all(
+            [8.0, 16.0, 32.0], [50.0, 50.0], arithmetic_midpoint=ArithmeticMidpoint.LOGARITHMIC
+        )
+        arith = compute_all([8.0, 16.0, 32.0], [50.0, 50.0])
+        assert arith.arithmetic.mean == pytest.approx(18.0, rel=1e-12)
+        assert log.arithmetic.mean == pytest.approx(
+            (math.sqrt(128) + math.sqrt(512)) / 2, rel=1e-12
+        )
+        assert log.geometric == arith.geometric
+        assert log.percentiles == arith.percentiles
+
+    def test_to_dict_names_the_conventions(self):
+        d = compute_all(
+            self.CLASSES,
+            [100.0],
+            percentile_interpolation=PercentileInterpolation.UM,
+            arithmetic_midpoint=ArithmeticMidpoint.LOGARITHMIC,
+        ).to_dict()
+        assert d["percentile_interpolation"] == "UM"
+        assert d["arithmetic_midpoint"] == "LOGARITHMIC"

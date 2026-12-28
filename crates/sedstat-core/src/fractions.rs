@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::percentiles::{interp, phi};
+use crate::percentiles::PercentileInterpolation;
 
 /// Where silt ends and sand begins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,12 +76,18 @@ fn limits_um(boundary: SiltSandBoundary) -> [f64; 9] {
     ]
 }
 
-/// Cumulative percentage finer than `limit_um`, interpolated linearly in phi.
+/// Cumulative percentage finer than `limit_um`.
 ///
 /// `cumul` and `um` form a curve that starts at 0 % at `um[0]` and ends at
 /// 100 %. Without `start_known`, `um[0]` is not a real boundary, so a limit
 /// below `um[1]` gives NaN.
-fn finer_than(limit_um: f64, cumul: &[f64], um: &[f64], start_known: bool) -> f64 {
+fn finer_than(
+    limit_um: f64,
+    cumul: &[f64],
+    um: &[f64],
+    start_known: bool,
+    interpolation: PercentileInterpolation,
+) -> f64 {
     if limit_um == 0.0 {
         return 0.0;
     }
@@ -89,22 +95,24 @@ fn finer_than(limit_um: f64, cumul: &[f64], um: &[f64], start_known: bool) -> f6
     if limit_um < um[first] && !start_known {
         return f64::NAN;
     }
-    let neg_phi: Vec<f64> = um[first..].iter().map(|&d| -phi(d)).collect();
-    interp(-phi(limit_um), &neg_phi, &cumul[first..])
+    interpolation.finer_than(limit_um, &um[first..], &cumul[first..])
 }
 
 /// Fractions of a cumulative curve as described for [`finer_than`].
 ///
 /// As in GRADISTAT v9.1 (Blott & Pye 2001), each fraction is the cumulative
 /// percentage at its upper limit minus that at its lower limit, so a class
-/// that straddles a limit is split in proportion to its width in phi.
+/// that straddles a limit is split in proportion to its width in phi, or in
+/// µm with [`PercentileInterpolation::Um`].
 pub(crate) fn fractions_from_curve(
     cumul: &[f64],
     um: &[f64],
     start_known: bool,
     boundary: SiltSandBoundary,
+    interpolation: PercentileInterpolation,
 ) -> Fractions {
-    let finer = limits_um(boundary).map(|limit| finer_than(limit, cumul, um, start_known));
+    let finer =
+        limits_um(boundary).map(|limit| finer_than(limit, cumul, um, start_known, interpolation));
     let [
         clay,
         fine_silt,
@@ -172,7 +180,13 @@ pub fn compute_fractions(
     };
     let mut um = vec![start];
     um.extend_from_slice(&upper_bounds_um[first..=last]);
-    Ok(fractions_from_curve(&cumul, &um, first > 0, boundary))
+    Ok(fractions_from_curve(
+        &cumul,
+        &um,
+        first > 0,
+        boundary,
+        PercentileInterpolation::Phi,
+    ))
 }
 
 #[cfg(test)]
