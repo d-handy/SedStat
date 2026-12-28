@@ -7,6 +7,7 @@ mod _core {
     use sedstat_core::bimodality;
     use sedstat_core::classification::{self, Measure, Scheme};
     use sedstat_core::fractions::{self, Fractions};
+    use sedstat_core::io::beckman_coulter::{self, DeviceStats};
     use sedstat_core::percentiles::PercentileInterpolation;
     use sedstat_core::statistics::{self, ArithmeticMidpoint, FolkWardStats, MomentStats};
     use sedstat_core::stokes;
@@ -21,6 +22,53 @@ mod _core {
 
     fn folk_ward_list(s: FolkWardStats) -> [f64; 4] {
         [s.mean, s.std, s.skewness, s.kurtosis]
+    }
+
+    type AvContent = (
+        Vec<f64>,
+        Vec<f64>,
+        Option<f64>,
+        Option<String>,
+        Option<f64>,
+        Option<String>,
+        Option<i64>,
+        [Option<f64>; 11],
+        Vec<(String, String)>,
+    );
+
+    fn device_stats_list(d: DeviceStats) -> [Option<f64>; 11] {
+        [
+            d.mean_um,
+            d.mode_um,
+            d.median_um,
+            d.std_um,
+            d.skew,
+            d.excess_kurtosis,
+            d.fw_mean_phi,
+            d.fw_median_phi,
+            d.fw_std_phi,
+            d.fw_skew,
+            d.fw_kurt,
+        ]
+    }
+
+    /// Returns classes, values, concentration, group ID, density, operator,
+    /// number of runs, the device statistics in `LSRecord` order, and the
+    /// extra metadata as pairs.
+    #[pyfunction]
+    fn parse_av(content: &[u8], name: &str) -> PyResult<AvContent> {
+        let av = beckman_coulter::parse_av(content, name).map_err(value_error)?;
+        Ok((
+            av.classes_um,
+            av.values,
+            av.concentration,
+            av.group_id,
+            av.density,
+            av.operator,
+            av.num_runs,
+            device_stats_list(av.device),
+            av.extra_meta,
+        ))
     }
 
     #[pyfunction]

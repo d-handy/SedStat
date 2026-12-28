@@ -42,3 +42,16 @@ def detect_modes(
     min_separation: float | None,
 ) -> list[tuple[float, float]]: ...
 def bimodality_coefficient(skewness: float, kurtosis: float) -> float: ...
+def parse_av(
+    content: bytes, name: str
+) -> tuple[
+    list[float],
+    list[float],
+    float | None,
+    str | None,
+    float | None,
+    str | None,
+    int | None,
+    list[float | None],
+    list[tuple[str, str]],
+]: ...
