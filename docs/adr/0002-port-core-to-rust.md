@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-19
+- Partly superseded by [0003](0003-io-and-plot-data-to-rust.md)
 
 ## Context
 
@@ -36,7 +37,8 @@ crate and deciding later whether SedStat switches to it.
 - `detect_modes` has to match `scipy.signal.find_peaks` for the parameters
   it uses (`prominence`, `distance`), including plateaus. Reference values
   from the scipy version go into the tests before scipy is removed.
-- `sedstat.io` and `sedstat.plotting` stay in Python.
+- `sedstat.io` and `sedstat.plotting` stay in Python. Superseded by
+  [0003](0003-io-and-plot-data-to-rust.md).
 
 ## Consequences
 

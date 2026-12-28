@@ -19,7 +19,10 @@ expensive to reverse.
 3. Add a row to the index below.
 
 Do not edit a record once it is `accepted`. If a decision changes, write a
-new record, set the old one to `superseded by NNNN` and link both ways.
+new record, set the old one to `superseded by NNNN` and link both ways. If
+the new record replaces only part of the old one, the old one stays
+`accepted`. It gets a line `Partly superseded by NNNN` under its date and a
+link at each rule that no longer applies.
 
 ## Status values
 
@@ -35,4 +38,5 @@ new record, set the old one to `superseded by NNNN` and link both ways.
 | No. | Title | Status |
 |---|---|---|
 | [0001](0001-move-gui-out.md) | Move the GUI out of SedStat | accepted |
-| [0002](0002-port-core-to-rust.md) | Port the core to Rust | accepted |
+| [0002](0002-port-core-to-rust.md) | Port the core to Rust | accepted, partly superseded by 0003 |
+| [0003](0003-io-and-plot-data-to-rust.md) | Readers, writers and plot data move to the Rust core | accepted |
