@@ -1,12 +1,14 @@
-//! Sieve weights and pipette draws converted into a grain-size distribution.
+//! Sieve weights and pipette draws: the SedStat CSV template and the
+//! conversion into a grain-size distribution.
 //!
 //! The methods and the CSV template are described in
 //! `sedstat.io.sieve_pipette`.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::str::FromStr;
 
-use super::python_text::py_float_repr;
+use super::python_text::{py_float, py_float_repr, py_repr, py_strip};
 use crate::stokes::{self, StokesError};
 
 const DEFAULT_PARTICLE_DENSITY_G_CM3: f64 = 2.65;
@@ -114,6 +116,62 @@ pub enum SievePipetteError {
         pan_pct: f64,
     },
     CombinedZero,
+    InvalidUtf8 {
+        name: String,
+        position: usize,
+    },
+    NoHeader {
+        name: String,
+    },
+    MissingColumns {
+        name: String,
+        missing: Vec<&'static str>,
+    },
+    NotANumber {
+        line: usize,
+        column: &'static str,
+        text: String,
+    },
+    WeightRequired {
+        line: usize,
+    },
+    NegativeWeight {
+        line: usize,
+        weight_g: f64,
+    },
+    FinerPctRequired {
+        line: usize,
+    },
+    FinerPctCellOutOfRange {
+        line: usize,
+        finer_pct: f64,
+    },
+    WrongValueColumn {
+        line: usize,
+        row_type: &'static str,
+        column: &'static str,
+    },
+    UnknownType {
+        line: usize,
+        value: String,
+    },
+    NoDataRows {
+        name: String,
+    },
+    GroupIdsEmpty,
+    GroupIdsDuplicate,
+    SizesEmpty {
+        name: &'static str,
+    },
+    SizesDuplicate {
+        name: &'static str,
+    },
+    SizeNotPositive {
+        name: &'static str,
+        size: f64,
+    },
+    DepthWithoutTemp,
+    DensityWithoutSettling,
 }
 
 impl fmt::Display for SievePipetteError {
@@ -213,6 +271,64 @@ impl fmt::Display for SievePipetteError {
                 r(pan_pct)
             ),
             Self::CombinedZero => write!(f, "combined values sum to zero."),
+            Self::InvalidUtf8 { name, position } => {
+                write!(f, "{name} is not valid UTF-8 (byte {position}).")
+            }
+            Self::NoHeader { name } => write!(f, "No header row found in {name}."),
+            Self::MissingColumns { name, missing } => write!(
+                f,
+                "{name} is missing required column(s): {}.",
+                missing.join(", ")
+            ),
+            Self::NotANumber { line, column, text } => write!(
+                f,
+                "row {line}: {column} must be a number; got {}.",
+                py_repr(text)
+            ),
+            Self::WeightRequired { line } => write!(f, "row {line}: weight_g is required."),
+            Self::NegativeWeight { line, weight_g } => write!(
+                f,
+                "row {line}: weight_g must not be negative; got {}.",
+                r(weight_g)
+            ),
+            Self::FinerPctRequired { line } => write!(f, "row {line}: finer_pct is required."),
+            Self::FinerPctCellOutOfRange { line, finer_pct } => write!(
+                f,
+                "row {line}: finer_pct must be 0-100; got {}.",
+                r(finer_pct)
+            ),
+            Self::WrongValueColumn {
+                line,
+                row_type,
+                column,
+            } => {
+                let expected = if *row_type == "sieve" {
+                    "weight_g"
+                } else {
+                    "finer_pct"
+                };
+                write!(
+                    f,
+                    "row {line}: {row_type} rows take {expected}, not {column}."
+                )
+            }
+            Self::UnknownType { line, value } => write!(
+                f,
+                "row {line}: unknown type {}; expected 'sieve' or 'pipette'.",
+                py_repr(value)
+            ),
+            Self::NoDataRows { name } => write!(f, "No data rows found in {name}."),
+            Self::GroupIdsEmpty => write!(f, "group_ids must not be empty."),
+            Self::GroupIdsDuplicate => write!(f, "group_ids holds duplicates."),
+            Self::SizesEmpty { name } => write!(f, "{name} must not be empty."),
+            Self::SizesDuplicate { name } => write!(f, "{name} holds duplicate sizes."),
+            Self::SizeNotPositive { name, size } => {
+                write!(f, "{name} must be positive; got {}.", r(size))
+            }
+            Self::DepthWithoutTemp => write!(f, "depth_cm and temp_c must be given together."),
+            Self::DensityWithoutSettling => {
+                write!(f, "density_g_cm3 needs depth_cm and temp_c.")
+            }
         }
     }
 }
@@ -530,6 +646,435 @@ pub fn resolve_distribution(
     ))
 }
 
+const CSV_COLUMNS: [&str; 10] = [
+    "group_id",
+    "type",
+    "mesh_um",
+    "weight_g",
+    "finer_pct",
+    "size_um",
+    "time_s",
+    "depth_cm",
+    "temp_c",
+    "density_g_cm3",
+];
+
+const REQUIRED_COLUMNS: [&str; 4] = ["group_id", "type", "weight_g", "finer_pct"];
+
+/// One sample of a sieve/pipette CSV file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CsvSample {
+    /// The `group_id` cell, or `sample_N` for a row without one, where N
+    /// is the row number counting the header as row 1.
+    pub group_id: String,
+    pub method: Method,
+    pub distribution: Distribution,
+    /// Each row with the `group_id` written in it.
+    pub sieve_rows: Vec<(Option<String>, SieveRow)>,
+    pub pipette_rows: Vec<(Option<String>, PipetteRow)>,
+    /// Weight on the coarsest sieve, which the distribution leaves out.
+    pub oversize_excluded_weight_g: Option<f64>,
+}
+
+enum CsvRow {
+    Sieve(SieveRow),
+    Pipette(PipetteRow),
+}
+
+/// Cells of one data row, looked up by column name. A column that appears
+/// twice in the header takes the later one; a cell missing at the end of a
+/// short row is empty (#108).
+struct Cells<'a> {
+    index: &'a HashMap<&'a str, usize>,
+    record: &'a csv::StringRecord,
+    line: usize,
+}
+
+impl Cells<'_> {
+    fn raw(&self, column: &str) -> &str {
+        self.index
+            .get(column)
+            .and_then(|&i| self.record.get(i))
+            .unwrap_or("")
+    }
+
+    fn number(&self, column: &'static str) -> Result<Option<f64>, SievePipetteError> {
+        let text = py_strip(self.raw(column));
+        if text.is_empty() {
+            return Ok(None);
+        }
+        py_float(text)
+            .map(Some)
+            .ok_or_else(|| SievePipetteError::NotANumber {
+                line: self.line,
+                column,
+                text: text.to_owned(),
+            })
+    }
+
+    fn reject(
+        &self,
+        column: &'static str,
+        row_type: &'static str,
+    ) -> Result<(), SievePipetteError> {
+        if py_strip(self.raw(column)).is_empty() {
+            Ok(())
+        } else {
+            Err(SievePipetteError::WrongValueColumn {
+                line: self.line,
+                row_type,
+                column,
+            })
+        }
+    }
+
+    fn row(&self) -> Result<CsvRow, SievePipetteError> {
+        let line = self.line;
+        match py_strip(self.raw("type")).to_lowercase().as_str() {
+            "sieve" => {
+                self.reject("finer_pct", "sieve")?;
+                // Python's `or 0.0`: a blank cell and -0.0 become 0.0.
+                let mesh_um = self.number("mesh_um")?.filter(|&m| m != 0.0).unwrap_or(0.0);
+                let weight_g = self
+                    .number("weight_g")?
+                    .ok_or(SievePipetteError::WeightRequired { line })?;
+                if weight_g < 0.0 {
+                    return Err(SievePipetteError::NegativeWeight { line, weight_g });
+                }
+                Ok(CsvRow::Sieve(SieveRow {
+                    mesh_um,
+                    weight_g,
+                    is_pan: mesh_um == 0.0,
+                }))
+            }
+            "pipette" => {
+                self.reject("weight_g", "pipette")?;
+                let finer_pct = self
+                    .number("finer_pct")?
+                    .ok_or(SievePipetteError::FinerPctRequired { line })?;
+                if !(0.0..=100.0).contains(&finer_pct) {
+                    return Err(SievePipetteError::FinerPctCellOutOfRange { line, finer_pct });
+                }
+                Ok(CsvRow::Pipette(PipetteRow {
+                    finer_pct,
+                    size_um: self.number("size_um")?,
+                    time_s: self.number("time_s")?,
+                    depth_cm: self.number("depth_cm")?,
+                    temp_c: self.number("temp_c")?,
+                    density_g_cm3: self.number("density_g_cm3")?,
+                }))
+            }
+            _ => Err(SievePipetteError::UnknownType {
+                line,
+                value: self.raw("type").to_owned(),
+            }),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Group {
+    sieve: Vec<(Option<String>, SieveRow)>,
+    pipette: Vec<(Option<String>, PipetteRow)>,
+}
+
+/// Weight on the coarsest sieve, chosen as Python's `max` does: the first
+/// row whose mesh is greater than all before it.
+fn oversize_weight(rows: &[(Option<String>, SieveRow)]) -> Option<f64> {
+    let (_, first) = rows.first()?;
+    let coarsest =
+        rows.iter().skip(1).fold(
+            first,
+            |max, (_, row)| if row.mesh_um > max.mesh_um { row } else { max },
+        );
+    (coarsest.mesh_um > 0.0 && coarsest.weight_g > 0.0).then_some(coarsest.weight_g)
+}
+
+/// Read a SedStat sieve/pipette CSV file into one sample per `group_id`, in
+/// the order the groups first appear; `name` is the file name used in
+/// error messages.
+///
+/// # Errors
+///
+/// If the file is not UTF-8, is empty, lacks a required column, holds a
+/// row that fails validation or no data row, or a sample fails its
+/// conversion.
+pub fn read_sieve_pipette_csv(
+    content: &[u8],
+    name: &str,
+    basis: PipetteBasis,
+    overlap: OverlapStrategy,
+) -> Result<Vec<CsvSample>, SievePipetteError> {
+    let text = std::str::from_utf8(content).map_err(|e| SievePipetteError::InvalidUtf8 {
+        name: name.to_owned(),
+        position: e.valid_up_to(),
+    })?;
+    let mut records = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(text.as_bytes())
+        .into_records()
+        .map(|r| r.expect("a str in memory reads without I/O or UTF-8 errors"));
+
+    if text.is_empty() {
+        return Err(SievePipetteError::NoHeader {
+            name: name.to_owned(),
+        });
+    }
+    // Python's csv reader returns an empty header for a blank first line;
+    // the csv crate skips blank lines.
+    let header = if text.starts_with(['\n', '\r']) {
+        csv::StringRecord::new()
+    } else {
+        records.next().unwrap_or_default()
+    };
+    let missing: Vec<&'static str> = REQUIRED_COLUMNS
+        .into_iter()
+        .filter(|c| !header.iter().any(|h| h == *c))
+        .collect();
+    if !missing.is_empty() {
+        return Err(SievePipetteError::MissingColumns {
+            name: name.to_owned(),
+            missing,
+        });
+    }
+    let index: HashMap<&str, usize> = header.iter().enumerate().map(|(i, h)| (h, i)).collect();
+
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, Group> = HashMap::new();
+    for (i, record) in records.enumerate() {
+        let line = i + 2;
+        let cells = Cells {
+            index: &index,
+            record: &record,
+            line,
+        };
+        let row = cells.row()?;
+        let group_id = Some(py_strip(cells.raw("group_id")))
+            .filter(|g| !g.is_empty())
+            .map(str::to_owned);
+        let key = group_id.clone().unwrap_or_else(|| format!("sample_{line}"));
+        let group = groups.entry(key.clone()).or_insert_with(|| {
+            order.push(key);
+            Group::default()
+        });
+        match row {
+            CsvRow::Sieve(r) => group.sieve.push((group_id, r)),
+            CsvRow::Pipette(r) => group.pipette.push((group_id, r)),
+        }
+    }
+    if order.is_empty() {
+        return Err(SievePipetteError::NoDataRows {
+            name: name.to_owned(),
+        });
+    }
+
+    order
+        .into_iter()
+        .map(|group_id| {
+            let group = groups
+                .remove(&group_id)
+                .expect("every key in order has a group");
+            let sieve: Vec<SieveRow> = group.sieve.iter().map(|(_, r)| *r).collect();
+            let pipette: Vec<PipetteRow> = group.pipette.iter().map(|(_, r)| *r).collect();
+            let oversize_excluded_weight_g = oversize_weight(&group.sieve);
+            let (distribution, method) = resolve_distribution(&sieve, &pipette, basis, overlap)?
+                .expect("every group holds at least one row");
+            Ok(CsvSample {
+                group_id,
+                method,
+                distribution,
+                sieve_rows: group.sieve,
+                pipette_rows: group.pipette,
+                oversize_excluded_weight_g,
+            })
+        })
+        .collect()
+}
+
+/// A number as the writers put it into a cell: whole numbers below 1e16
+/// without a decimal point, so that Python and R write the same text.
+fn csv_number(x: f64) -> String {
+    if x.fract() == 0.0 && x.abs() < 1e16 {
+        #[allow(clippy::cast_possible_truncation)] // whole and below 1e16
+        let whole = x as i64;
+        whole.to_string()
+    } else {
+        py_float_repr(x)
+    }
+}
+
+fn optional_number(x: Option<f64>) -> String {
+    x.map(csv_number).unwrap_or_default()
+}
+
+fn csv_text(rows: impl IntoIterator<Item = [String; 10]>) -> String {
+    let mut writer = csv::WriterBuilder::new()
+        .terminator(csv::Terminator::Any(b'\n'))
+        .from_writer(Vec::new());
+    let write = |w: &mut csv::Writer<Vec<u8>>, row: &[String]| {
+        w.write_record(row)
+            .expect("writing to memory does not fail");
+    };
+    write(&mut writer, &CSV_COLUMNS.map(str::to_owned));
+    for row in rows {
+        write(&mut writer, &row);
+    }
+    let bytes = writer
+        .into_inner()
+        .expect("writing to memory does not fail");
+    String::from_utf8(bytes).expect("the writer gets only str input")
+}
+
+fn sieve_cells(group_id: &str, mesh_um: f64, weight_g: Option<f64>) -> [String; 10] {
+    let mut cells: [String; 10] = Default::default();
+    cells[0] = group_id.to_owned();
+    cells[1] = "sieve".to_owned();
+    cells[2] = csv_number(mesh_um);
+    cells[3] = optional_number(weight_g);
+    cells
+}
+
+fn pipette_cells(group_id: &str, finer_pct: Option<f64>, row: &PipetteRow) -> [String; 10] {
+    let mut cells: [String; 10] = Default::default();
+    cells[0] = group_id.to_owned();
+    cells[1] = "pipette".to_owned();
+    cells[4] = optional_number(finer_pct);
+    cells[5] = optional_number(row.size_um);
+    cells[6] = optional_number(row.time_s);
+    cells[7] = optional_number(row.depth_cm);
+    cells[8] = optional_number(row.temp_c);
+    cells[9] = optional_number(row.density_g_cm3);
+    cells
+}
+
+/// The CSV text of one sample, as [`read_sieve_pipette_csv`] reads it.
+pub fn write_sieve_pipette_csv(
+    sieve_rows: &[SieveRow],
+    pipette_rows: &[PipetteRow],
+    group_id: &str,
+) -> String {
+    csv_text(
+        sieve_rows
+            .iter()
+            .map(|r| sieve_cells(group_id, r.mesh_um, Some(r.weight_g)))
+            .chain(
+                pipette_rows
+                    .iter()
+                    .map(|r| pipette_cells(group_id, Some(r.finer_pct), r)),
+            ),
+    )
+}
+
+fn check_sizes(sizes: &[f64], name: &'static str) -> Result<(), SievePipetteError> {
+    if sizes.is_empty() {
+        return Err(SievePipetteError::SizesEmpty { name });
+    }
+    if sizes
+        .iter()
+        .enumerate()
+        .any(|(i, a)| sizes[..i].iter().any(|b| a == b))
+    {
+        return Err(SievePipetteError::SizesDuplicate { name });
+    }
+    if let Some(&size) = sizes.iter().find(|&&d| d <= 0.0 || d.is_nan()) {
+        return Err(SievePipetteError::SizeNotPositive { name, size });
+    }
+    Ok(())
+}
+
+/// Depth, temperature and particle density of a settling column, for
+/// templates that give each pipette draw's settling time.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Settling {
+    pub depth_cm: Option<f64>,
+    pub temp_c: Option<f64>,
+    pub density_g_cm3: Option<f64>,
+}
+
+/// An empty template for `group_ids`: per sample the sieves from coarsest
+/// to finest, the pan, and the pipette diameters from coarsest to finest.
+/// With depth and temperature, pipette rows give the settling time instead
+/// of the diameter.
+///
+/// # Errors
+///
+/// If `group_ids`, `meshes_um` or `pipette_diameters_um` is empty or holds
+/// duplicates, a size is not positive, only one of depth and temperature is
+/// given, a density is given without them, or the settling time cannot be
+/// computed.
+pub fn write_sieve_pipette_template(
+    group_ids: &[String],
+    meshes_um: &[f64],
+    pipette_diameters_um: &[f64],
+    settling: Settling,
+) -> Result<String, SievePipetteError> {
+    if group_ids.is_empty() {
+        return Err(SievePipetteError::GroupIdsEmpty);
+    }
+    if group_ids
+        .iter()
+        .enumerate()
+        .any(|(i, a)| group_ids[..i].contains(a))
+    {
+        return Err(SievePipetteError::GroupIdsDuplicate);
+    }
+    check_sizes(meshes_um, "meshes_um")?;
+    check_sizes(pipette_diameters_um, "pipette_diameters_um")?;
+    let column = match (settling.depth_cm, settling.temp_c) {
+        (Some(depth_cm), Some(temp_c)) => Some((depth_cm, temp_c)),
+        (None, None) => None,
+        _ => return Err(SievePipetteError::DepthWithoutTemp),
+    };
+    if settling.density_g_cm3.is_some() && column.is_none() {
+        return Err(SievePipetteError::DensityWithoutSettling);
+    }
+
+    let descending = |sizes: &[f64]| {
+        let mut sorted = sizes.to_vec();
+        sorted.sort_by(|a, b| b.total_cmp(a));
+        sorted
+    };
+    let draws = descending(pipette_diameters_um)
+        .into_iter()
+        .map(|diameter_um| {
+            Ok(match column {
+                None => PipetteRow {
+                    size_um: Some(diameter_um),
+                    ..PipetteRow::default()
+                },
+                Some((depth_cm, temp_c)) => {
+                    let density = settling
+                        .density_g_cm3
+                        .unwrap_or(DEFAULT_PARTICLE_DENSITY_G_CM3);
+                    PipetteRow {
+                        time_s: Some(stokes::stokes_settling_time_s(
+                            diameter_um,
+                            depth_cm,
+                            temp_c,
+                            density,
+                        )?),
+                        depth_cm: Some(depth_cm),
+                        temp_c: Some(temp_c),
+                        density_g_cm3: Some(density),
+                        ..PipetteRow::default()
+                    }
+                }
+            })
+        })
+        .collect::<Result<Vec<PipetteRow>, SievePipetteError>>()?;
+    let mut meshes = descending(meshes_um);
+    meshes.push(0.0);
+
+    Ok(csv_text(group_ids.iter().flat_map(|group_id| {
+        meshes
+            .iter()
+            .map(|&mesh_um| sieve_cells(group_id, mesh_um, None))
+            .chain(draws.iter().map(|row| pipette_cells(group_id, None, row)))
+            .collect::<Vec<_>>()
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -781,5 +1326,235 @@ mod tests {
             "Unknown pipette_basis \"Fines\"; expected \"sample\" or \"fines\"."
         );
         assert!("foo".parse::<OverlapStrategy>().is_err());
+    }
+
+    const HEADER: &str =
+        "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n";
+
+    fn read(body: &str) -> Result<Vec<CsvSample>, SievePipetteError> {
+        read_sieve_pipette_csv(
+            format!("{HEADER}{body}").as_bytes(),
+            "test.csv",
+            PipetteBasis::Sample,
+            OverlapStrategy::Reject,
+        )
+    }
+
+    fn read_message(content: &str) -> String {
+        read_sieve_pipette_csv(
+            content.as_bytes(),
+            "test.csv",
+            PipetteBasis::Sample,
+            OverlapStrategy::Reject,
+        )
+        .unwrap_err()
+        .to_string()
+    }
+
+    #[test]
+    fn reads_samples_in_the_order_their_groups_appear() {
+        let samples = read(
+            "S2,sieve,250,3.0,,,,,,\nS1,pipette,,,8.0,20,,,,\nS2,sieve,63,30.0,,,,,,\n\
+             S2,sieve,0,12.0,,,,,,\n,pipette,,,5.0,2,,,,\n",
+        )
+        .unwrap();
+        let ids: Vec<&str> = samples.iter().map(|s| s.group_id.as_str()).collect();
+        assert_eq!(ids, ["S2", "S1", "sample_6"]);
+        assert_eq!(samples[0].method, Method::Sieve);
+        assert_eq!(samples[0].distribution.classes_um, [63.0, 250.0]);
+        assert_eq!(samples[0].oversize_excluded_weight_g, Some(3.0));
+        assert_eq!(samples[0].sieve_rows[2].0.as_deref(), Some("S2"));
+        assert!(samples[0].sieve_rows[2].1.is_pan);
+        assert_eq!(samples[1].method, Method::Pipette);
+        assert_eq!(samples[2].pipette_rows[0].0, None);
+    }
+
+    #[test]
+    fn short_rows_read_as_if_the_trailing_cells_were_empty() {
+        // Regression for #108: Python's DictReader filled them with None.
+        let samples = read("S1,sieve,63,30.0\nS1,sieve,0,12.0\nS1,pipette,,,8.0,20\n").unwrap();
+        assert_eq!(samples[0].method, Method::Combined);
+        assert_eq!(samples[0].distribution.classes_um, [20.0, 63.0]);
+    }
+
+    #[test]
+    fn reads_quoted_cells_crlf_and_the_later_of_two_equal_columns() {
+        let content = "group_id,type,weight_g,finer_pct,mesh_um,mesh_um\r\n\
+                       \"S,1\",Sieve , 30 ,,1,63\r\n\"S,1\",sieve,12,,,\r\n";
+        let samples = read_sieve_pipette_csv(
+            content.as_bytes(),
+            "test.csv",
+            PipetteBasis::Sample,
+            OverlapStrategy::Reject,
+        )
+        .unwrap();
+        assert_eq!(samples[0].group_id, "S,1");
+        assert_eq!(samples[0].distribution.classes_um, [63.0]);
+    }
+
+    #[test]
+    fn csv_errors_carry_the_python_messages() {
+        assert_eq!(read_message(""), "No header row found in test.csv.");
+        assert_eq!(
+            read_message(&format!("\n{HEADER}")),
+            "test.csv is missing required column(s): group_id, type, weight_g, finer_pct."
+        );
+        assert_eq!(
+            read_message("group_id,type,weight_g\n"),
+            "test.csv is missing required column(s): finer_pct."
+        );
+        assert_eq!(read_message(HEADER), "No data rows found in test.csv.");
+        assert_eq!(
+            read_sieve_pipette_csv(
+                b"\xff",
+                "test.csv",
+                PipetteBasis::Sample,
+                OverlapStrategy::Reject
+            )
+            .unwrap_err()
+            .to_string(),
+            "test.csv is not valid UTF-8 (byte 0)."
+        );
+        let row_error = |body: &str| read(body).unwrap_err().to_string();
+        assert_eq!(
+            row_error(
+                "S1,sieve,63,30,,,,,,\nS1,sieve,63,5,,,,,,\nS1,sieve,0,1,,,,,,\nS1,x,,,,,,,,\n"
+            ),
+            "row 5: unknown type 'x'; expected 'sieve' or 'pipette'."
+        );
+        assert_eq!(
+            row_error("S1,sieve,\"63,5\",30,,,,,,\n"),
+            "row 2: mesh_um must be a number; got '63,5'."
+        );
+        assert_eq!(
+            row_error("S1,sieve,63,,,,,,,\n"),
+            "row 2: weight_g is required."
+        );
+        assert_eq!(
+            row_error("S1,sieve,0,-5,,,,,,\n"),
+            "row 2: weight_g must not be negative; got -5.0."
+        );
+        assert_eq!(
+            row_error("S1,sieve,0,5,1,,,,,\n"),
+            "row 2: sieve rows take weight_g, not finer_pct."
+        );
+        assert_eq!(
+            row_error("S1,pipette,,5,1,2,,,,\n"),
+            "row 2: pipette rows take finer_pct, not weight_g."
+        );
+        assert_eq!(
+            row_error("S1,pipette,,,,2,,,,\n"),
+            "row 2: finer_pct is required."
+        );
+        assert_eq!(
+            row_error("S1,pipette,,,120,2,,,,\n"),
+            "row 2: finer_pct must be 0-100; got 120.0."
+        );
+    }
+
+    #[test]
+    fn writes_whole_numbers_without_a_decimal_point() {
+        assert_eq!(csv_number(2000.0), "2000");
+        assert_eq!(csv_number(-0.0), "0");
+        assert_eq!(csv_number(0.13), "0.13");
+        assert_eq!(csv_number(1e16), "1e+16");
+        assert_eq!(csv_number(f64::NAN), "nan");
+        assert_eq!(csv_number(f64::NEG_INFINITY), "-inf");
+        let text = write_sieve_pipette_csv(
+            &[SieveRow {
+                mesh_um: 63.0,
+                weight_g: 30.5,
+                is_pan: false,
+            }],
+            &draws(&[(20.0, 8.0)]),
+            "S \"1\"",
+        );
+        assert_eq!(
+            text,
+            format!(
+                "{HEADER}\"S \"\"1\"\"\",sieve,63,30.5,,,,,,\n\"S \"\"1\"\"\",pipette,,,8,20,,,,\n"
+            )
+        );
+        let back = read_sieve_pipette_csv(
+            text.as_bytes(),
+            "x",
+            PipetteBasis::Sample,
+            OverlapStrategy::Reject,
+        );
+        assert_eq!(back.unwrap_err(), SievePipetteError::NoPan);
+    }
+
+    #[test]
+    fn writes_templates_coarsest_first() {
+        let ids = ["S1".to_owned(), "S2".to_owned()];
+        let text = write_sieve_pipette_template(
+            &ids[..1],
+            &[63.0, 250.0],
+            &[2.0, 20.0],
+            Settling::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "{HEADER}S1,sieve,250,,,,,,,\nS1,sieve,63,,,,,,,\nS1,sieve,0,,,,,,,\n\
+                 S1,pipette,,,,20,,,,\nS1,pipette,,,,2,,,,\n"
+            )
+        );
+        let settling = Settling {
+            depth_cm: Some(10.0),
+            temp_c: Some(20.0),
+            density_g_cm3: None,
+        };
+        let timed = write_sieve_pipette_template(&ids, &[63.0], &[2.0], settling).unwrap();
+        let time = stokes::stokes_settling_time_s(2.0, 10.0, 20.0, 2.65).unwrap();
+        assert!(timed.contains(&format!(
+            "S2,pipette,,,,,{},10,20,2.65\n",
+            py_float_repr(time)
+        )));
+    }
+
+    #[test]
+    fn template_errors() {
+        let ids = ["S1".to_owned()];
+        let err = |ids: &[String], meshes: &[f64], diameters: &[f64], settling| {
+            write_sieve_pipette_template(ids, meshes, diameters, settling)
+                .unwrap_err()
+                .to_string()
+        };
+        let none = Settling::default();
+        assert_eq!(
+            err(&[], &[63.0], &[2.0], none),
+            "group_ids must not be empty."
+        );
+        assert_eq!(
+            err(&["a".to_owned(), "a".to_owned()], &[63.0], &[2.0], none),
+            "group_ids holds duplicates."
+        );
+        assert_eq!(err(&ids, &[], &[2.0], none), "meshes_um must not be empty.");
+        assert_eq!(
+            err(&ids, &[63.0, 63.0], &[2.0], none),
+            "meshes_um holds duplicate sizes."
+        );
+        assert_eq!(
+            err(&ids, &[63.0], &[-2.0], none),
+            "pipette_diameters_um must be positive; got -2.0."
+        );
+        let depth_only = Settling {
+            depth_cm: Some(10.0),
+            ..none
+        };
+        assert_eq!(
+            err(&ids, &[63.0], &[2.0], depth_only),
+            "depth_cm and temp_c must be given together."
+        );
+        let density_only = Settling {
+            density_g_cm3: Some(2.7),
+            ..none
+        };
+        assert_eq!(
+            err(&ids, &[63.0], &[2.0], density_only),
+            "density_g_cm3 needs depth_cm and temp_c."
+        );
     }
 }

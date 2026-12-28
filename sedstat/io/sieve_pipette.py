@@ -52,30 +52,12 @@ with the other type's value column filled is rejected.
 
 from __future__ import annotations
 
-import csv
-from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, cast
 
 from sedstat import _core
-from sedstat.core.stokes import stokes_settling_time_s
-
-_DEFAULT_PARTICLE_DENSITY_G_CM3 = 2.65
-
-_CSV_FIELDNAMES = [
-    "group_id",
-    "type",
-    "mesh_um",
-    "weight_g",
-    "finer_pct",
-    "size_um",
-    "time_s",
-    "depth_cm",
-    "temp_c",
-    "density_g_cm3",
-]
 
 
 @dataclass
@@ -240,88 +222,6 @@ def combine_sieve_pipette(
     )
 
 
-def _parse_float(text: str, column: str, line_no: int) -> float | None:
-    """Parse one optional numeric CSV cell; a blank cell means "not given"."""
-    text = text.strip()
-    if not text:
-        return None
-    try:
-        return float(text)
-    except ValueError:
-        raise ValueError(f"row {line_no}: {column} must be a number; got {text!r}.") from None
-
-
-def _parse_weight(text: str, line_no: int) -> float:
-    weight_g = _parse_float(text, "weight_g", line_no)
-    if weight_g is None:
-        raise ValueError(f"row {line_no}: weight_g is required.")
-    if weight_g < 0:
-        raise ValueError(f"row {line_no}: weight_g must not be negative; got {weight_g}.")
-    return weight_g
-
-
-def _parse_finer_pct(text: str, line_no: int) -> float:
-    finer_pct = _parse_float(text, "finer_pct", line_no)
-    if finer_pct is None:
-        raise ValueError(f"row {line_no}: finer_pct is required.")
-    if not 0.0 <= finer_pct <= 100.0:
-        raise ValueError(f"row {line_no}: finer_pct must be 0-100; got {finer_pct}.")
-    return finer_pct
-
-
-def _reject_cell(d: dict[str, str], column: str, row_type: str, line_no: int) -> None:
-    if d.get(column, "").strip():
-        expected = "weight_g" if row_type == "sieve" else "finer_pct"
-        raise ValueError(f"row {line_no}: {row_type} rows take {expected}, not {column}.")
-
-
-def _row_from_csv_dict(d: dict[str, str], line_no: int) -> SieveRow | PipetteRow:
-    row_type = d.get("type", "").strip().lower()
-    group_id = d.get("group_id", "").strip() or None
-
-    if row_type == "sieve":
-        _reject_cell(d, "finer_pct", row_type, line_no)
-        mesh_um = _parse_float(d.get("mesh_um", ""), "mesh_um", line_no) or 0.0
-        return SieveRow(
-            mesh_um=mesh_um,
-            weight_g=_parse_weight(d.get("weight_g", ""), line_no),
-            group_id=group_id,
-            is_pan=(mesh_um == 0.0),
-        )
-    if row_type == "pipette":
-        _reject_cell(d, "weight_g", row_type, line_no)
-        return PipetteRow(
-            finer_pct=_parse_finer_pct(d.get("finer_pct", ""), line_no),
-            group_id=group_id,
-            size_um=_parse_float(d.get("size_um", ""), "size_um", line_no),
-            time_s=_parse_float(d.get("time_s", ""), "time_s", line_no),
-            depth_cm=_parse_float(d.get("depth_cm", ""), "depth_cm", line_no),
-            temp_c=_parse_float(d.get("temp_c", ""), "temp_c", line_no),
-            density_g_cm3=_parse_float(d.get("density_g_cm3", ""), "density_g_cm3", line_no),
-        )
-    raise ValueError(
-        f"row {line_no}: unknown type {d.get('type')!r}; expected 'sieve' or 'pipette'."
-    )
-
-
-def _validate_csv_header(fieldnames: Sequence[str] | None, path: Path) -> None:
-    if fieldnames is None:
-        raise ValueError(f"No header row found in {path.name}.")
-    missing = [c for c in ("group_id", "type", "weight_g", "finer_pct") if c not in fieldnames]
-    if missing:
-        raise ValueError(f"{path.name} is missing required column(s): {', '.join(missing)}.")
-
-
-def _read_rows_by_group(
-    reader: csv.DictReader,
-) -> dict[str, list[SieveRow | PipetteRow]]:
-    rows_by_group: dict[str, list[SieveRow | PipetteRow]] = defaultdict(list)
-    for line_no, raw_row in enumerate(reader, start=2):
-        row = _row_from_csv_dict(raw_row, line_no)
-        rows_by_group[row.group_id or f"sample_{line_no}"].append(row)
-    return rows_by_group
-
-
 def read_sieve_pipette_csv(
     path: str | Path,
     *,
@@ -346,22 +246,36 @@ def read_sieve_pipette_csv(
     if not path.is_file():
         raise FileNotFoundError(f"File not found: {path}")
 
-    with path.open(newline="", encoding="utf-8") as fh:
-        reader = csv.DictReader(fh)
-        _validate_csv_header(reader.fieldnames, path)
-        rows_by_group = _read_rows_by_group(reader)
-
-    if not rows_by_group:
-        raise ValueError(f"No data rows found in {path.name}.")
-
-    records: list[SievePipetteRecord] = []
-    for group_id, rows in rows_by_group.items():
-        sieve_rows = [r for r in rows if isinstance(r, SieveRow)]
-        pipette_rows = [r for r in rows if isinstance(r, PipetteRow)]
-        records.append(
-            _build_record(path, group_id, sieve_rows, pipette_rows, pipette_basis, overlap_strategy)
+    samples = _core.read_sieve_pipette_csv(
+        path.read_bytes(), path.name, pipette_basis, overlap_strategy
+    )
+    return [
+        SievePipetteRecord(
+            path=Path(f"{path}::{group_id}"),
+            classes_um=classes_um,
+            values=values,
+            group_id=group_id,
+            method=cast(Literal["sieve", "pipette", "combined"], method),
+            sieve_rows=[
+                SieveRow(mesh_um=mesh, weight_g=weight, group_id=row_group, is_pan=is_pan)
+                for mesh, weight, row_group, is_pan in sieve_rows
+            ],
+            pipette_rows=[
+                PipetteRow(
+                    finer_pct=finer,
+                    group_id=row_group,
+                    size_um=size,
+                    time_s=time,
+                    depth_cm=depth,
+                    temp_c=temp,
+                    density_g_cm3=density,
+                )
+                for finer, row_group, size, time, depth, temp, density in pipette_rows
+            ],
+            extra_meta={} if oversize is None else {"oversize_excluded_weight_g": str(oversize)},
         )
-    return records
+        for group_id, method, classes_um, values, sieve_rows, pipette_rows, oversize in samples
+    ]
 
 
 def resolve_sieve_pipette_distribution(
@@ -392,44 +306,6 @@ def resolve_sieve_pipette_distribution(
     return classes_um, values, cast(Literal["sieve", "pipette", "combined"], method)
 
 
-def _build_record(
-    path: Path,
-    group_id: str,
-    sieve_rows: list[SieveRow],
-    pipette_rows: list[PipetteRow],
-    pipette_basis: Literal["sample", "fines"] = "sample",
-    overlap_strategy: Literal["truncate", "reject"] = "reject",
-) -> SievePipetteRecord:
-    extra_meta: dict[str, str] = {}
-    if sieve_rows:
-        oversize = max(sieve_rows, key=lambda r: r.mesh_um)
-        if oversize.mesh_um > 0 and oversize.weight_g > 0:
-            extra_meta["oversize_excluded_weight_g"] = str(oversize.weight_g)
-
-    classes_um, values, method = resolve_sieve_pipette_distribution(
-        sieve_rows,
-        pipette_rows,
-        no_data_message=f"group {group_id!r} has no sieve or pipette rows.",
-        pipette_basis=pipette_basis,
-        overlap_strategy=overlap_strategy,
-    )
-
-    return SievePipetteRecord(
-        path=Path(f"{path}::{group_id}"),
-        classes_um=classes_um,
-        values=values,
-        group_id=group_id,
-        method=method,
-        sieve_rows=sieve_rows,
-        pipette_rows=pipette_rows,
-        extra_meta=extra_meta,
-    )
-
-
-def _csv_cell(value: float | None) -> float | str:
-    return value if value is not None else ""
-
-
 def write_sieve_pipette_csv(
     path: str | Path,
     sieve_rows: list[SieveRow],
@@ -437,83 +313,11 @@ def write_sieve_pipette_csv(
     group_id: str,
 ) -> None:
     """Write sieve/pipette rows to the same CSV template :func:`read_sieve_pipette_csv` reads."""
-    path = Path(path)
-    with path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=_CSV_FIELDNAMES, lineterminator="\n")
-        writer.writeheader()
-        for row in sieve_rows:
-            writer.writerow(
-                {
-                    "group_id": group_id,
-                    "type": "sieve",
-                    "mesh_um": row.mesh_um,
-                    "weight_g": row.weight_g,
-                    "finer_pct": "",
-                    "size_um": "",
-                    "time_s": "",
-                    "depth_cm": "",
-                    "temp_c": "",
-                    "density_g_cm3": "",
-                }
-            )
-        for prow in pipette_rows:
-            writer.writerow(
-                {
-                    "group_id": group_id,
-                    "type": "pipette",
-                    "mesh_um": "",
-                    "weight_g": "",
-                    "finer_pct": prow.finer_pct,
-                    "size_um": _csv_cell(prow.size_um),
-                    "time_s": _csv_cell(prow.time_s),
-                    "depth_cm": _csv_cell(prow.depth_cm),
-                    "temp_c": _csv_cell(prow.temp_c),
-                    "density_g_cm3": _csv_cell(prow.density_g_cm3),
-                }
-            )
-
-
-def _check_group_ids(group_ids: Sequence[str]) -> None:
-    if isinstance(group_ids, str):
-        raise TypeError("group_ids must be a sequence of sample IDs, not one string.")
-    if not group_ids:
-        raise ValueError("group_ids must not be empty.")
-    if len(set(group_ids)) != len(group_ids):
-        raise ValueError("group_ids holds duplicates.")
-
-
-def _check_sizes(sizes_um: Sequence[float], name: str) -> None:
-    if not sizes_um:
-        raise ValueError(f"{name} must not be empty.")
-    if len(set(sizes_um)) != len(sizes_um):
-        raise ValueError(f"{name} holds duplicate sizes.")
-    bad = [d for d in sizes_um if not d > 0.0]
-    if bad:
-        raise ValueError(f"{name} must be positive; got {bad[0]}.")
-
-
-def _template_pipette_cells(
-    diameter_um: float,
-    depth_cm: float | None,
-    temp_c: float | None,
-    density_g_cm3: float | None,
-) -> dict[str, float | str]:
-    if depth_cm is None or temp_c is None:
-        return {
-            "size_um": diameter_um,
-            "time_s": "",
-            "depth_cm": "",
-            "temp_c": "",
-            "density_g_cm3": "",
-        }
-    density = density_g_cm3 if density_g_cm3 is not None else _DEFAULT_PARTICLE_DENSITY_G_CM3
-    return {
-        "size_um": "",
-        "time_s": stokes_settling_time_s(diameter_um, depth_cm, temp_c, density),
-        "depth_cm": depth_cm,
-        "temp_c": temp_c,
-        "density_g_cm3": density,
-    }
+    text = _core.write_sieve_pipette_csv(
+        _sieve_tuples(sieve_rows), _pipette_tuples(pipette_rows), group_id
+    )
+    with Path(path).open("w", newline="", encoding="utf-8") as fh:
+        fh.write(text)
 
 
 def write_sieve_pipette_template(
@@ -552,27 +356,15 @@ def write_sieve_pipette_template(
             *depth_cm* and *temp_c* is given, *density_g_cm3* is given
             without them, or the settling time cannot be computed.
     """
-    _check_group_ids(group_ids)
-    _check_sizes(meshes_um, "meshes_um")
-    _check_sizes(pipette_diameters_um, "pipette_diameters_um")
-    if (depth_cm is None) != (temp_c is None):
-        raise ValueError("depth_cm and temp_c must be given together.")
-    if density_g_cm3 is not None and depth_cm is None:
-        raise ValueError("density_g_cm3 needs depth_cm and temp_c.")
-
-    pipette_cells = [
-        _template_pipette_cells(d, depth_cm, temp_c, density_g_cm3)
-        for d in sorted(pipette_diameters_um, reverse=True)
-    ]
-    meshes = [*sorted(meshes_um, reverse=True), 0]
-    empty = {name: "" for name in _CSV_FIELDNAMES}
+    if isinstance(group_ids, str):
+        raise TypeError("group_ids must be a sequence of sample IDs, not one string.")
+    text = _core.write_sieve_pipette_template(
+        list(group_ids),
+        list(meshes_um),
+        list(pipette_diameters_um),
+        depth_cm,
+        temp_c,
+        density_g_cm3,
+    )
     with Path(path).open("x", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=_CSV_FIELDNAMES, lineterminator="\n")
-        writer.writeheader()
-        for group_id in group_ids:
-            for mesh_um in meshes:
-                writer.writerow(
-                    {**empty, "group_id": group_id, "type": "sieve", "mesh_um": mesh_um}
-                )
-            for cells in pipette_cells:
-                writer.writerow({**empty, "group_id": group_id, "type": "pipette", **cells})
+        fh.write(text)

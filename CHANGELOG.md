@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `sedstat.io` reads and writes its files in the Rust extension, as ADR 0003
+  decides, so that bindings for other languages share the same readers (#97)
 - `LSRecord` names the device statistics by the unit the instrument writes:
   `device_fw_mean_um`, `device_fw_median_um` and `device_fw_std` become
   `device_fw_mean_phi`, `device_fw_median_phi` and `device_fw_std_phi`, and
@@ -30,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `read_sieve_pipette_csv` raised `AttributeError` on a row with fewer
+  fields than the header. Missing cells at the end of a row now count as
+  empty (#108)
 - `read_ls_file` put every Beckman Coulter LS channel one channel too fine.
   The LS 13 320 lists the lower edge of each channel in `[#Bindiam]`, then
   the upper edge of the last one, and ends `[#Binheight]` with a 0. The

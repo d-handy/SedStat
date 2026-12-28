@@ -15,10 +15,10 @@ from sedstat.io.sieve_pipette import (
     PipetteRow,
     SievePipetteRecord,
     SieveRow,
-    _build_record,
     combine_sieve_pipette,
     pipette_to_distribution,
     read_sieve_pipette_csv,
+    resolve_sieve_pipette_distribution,
     sieve_to_distribution,
     write_sieve_pipette_csv,
     write_sieve_pipette_template,
@@ -397,6 +397,23 @@ class TestReadSievePipetteCsv:
         crlf.write_bytes("\r\n".join(lines).encode() + b"\r\n")
         assert read_sieve_pipette_csv(crlf)[0].values == read_sieve_pipette_csv(lf)[0].values
 
+    def test_short_rows_read_like_rows_with_all_commas(self, tmp_path):
+        """Regression for #108: rows shorter than the header raised AttributeError."""
+        full, short = tmp_path / "full.csv", tmp_path / "short.csv"
+        full.write_text(
+            f"{_HEADER}\nS1,sieve,63,30.0,,,,,,\nS1,sieve,0,12.0,,,,,,\nS1,pipette,,,8.0,20,,,,\n",
+            encoding="utf-8",
+        )
+        short.write_text(
+            f"{_HEADER}\nS1,sieve,63,30.0\nS1,sieve,0,12.0\nS1,pipette,,,8.0,20\n",
+            encoding="utf-8",
+        )
+        expected = read_sieve_pipette_csv(full)[0]
+        record = read_sieve_pipette_csv(short)[0]
+        assert record.method == "combined"
+        assert record.classes_um == expected.classes_um
+        assert record.values == expected.values
+
     def test_sieve_only_sample(self):
         content = (
             "group_id,type,mesh_um,weight_g,finer_pct,size_um,time_s,depth_cm,temp_c,density_g_cm3\n"
@@ -515,11 +532,13 @@ class TestReadSievePipetteCsv:
 
 
 class TestBuildRecordDefensive:
-    """_build_record()/read_sieve_pipette_csv() reject missing or malformed CSV input."""
+    """Missing rows and malformed CSV input raise ValueError."""
 
     def test_no_sieve_or_pipette_rows_raises(self):
         with pytest.raises(ValueError, match="no sieve or pipette rows"):
-            _build_record(Path("dummy.csv"), "S1", [], [])
+            resolve_sieve_pipette_distribution(
+                [], [], no_data_message="group 'S1' has no sieve or pipette rows."
+            )
 
     def test_missing_required_column_raises(self):
         path = _write_temp_csv("type,mesh_um,weight_g\nsieve,0,5.0\n")
