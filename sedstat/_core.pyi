@@ -77,3 +77,41 @@ def resolve_sieve_pipette_distribution(
     pipette_basis: str,
     overlap_strategy: str,
 ) -> tuple[list[float], list[float], str] | None: ...
+def read_sieve_pipette_csv(
+    content: bytes, name: str, pipette_basis: str, overlap_strategy: str
+) -> list[
+    tuple[
+        str,
+        str,
+        list[float],
+        list[float],
+        list[tuple[float, float, str | None, bool]],
+        list[
+            tuple[
+                float,
+                str | None,
+                float | None,
+                float | None,
+                float | None,
+                float | None,
+                float | None,
+            ]
+        ],
+        float | None,
+    ]
+]: ...
+def write_sieve_pipette_csv(
+    sieve: list[tuple[float, float, bool]],
+    pipette: list[
+        tuple[float, float | None, float | None, float | None, float | None, float | None]
+    ],
+    group_id: str,
+) -> str: ...
+def write_sieve_pipette_template(
+    group_ids: list[str],
+    meshes_um: list[float],
+    pipette_diameters_um: list[float],
+    depth_cm: float | None,
+    temp_c: float | None,
+    density_g_cm3: float | None,
+) -> str: ...

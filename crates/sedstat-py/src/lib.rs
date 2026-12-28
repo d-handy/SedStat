@@ -9,7 +9,8 @@ mod _core {
     use sedstat_core::fractions::{self, Fractions};
     use sedstat_core::io::beckman_coulter::{self, DeviceStats};
     use sedstat_core::io::sieve_pipette::{
-        self, Distribution, OverlapStrategy, PipetteBasis, PipetteRow, SieveRow,
+        self, CsvSample, Distribution, OverlapStrategy, PipetteBasis, PipetteRow, Settling,
+        SieveRow,
     };
     use sedstat_core::percentiles::PercentileInterpolation;
     use sedstat_core::statistics::{self, ArithmeticMidpoint, FolkWardStats, MomentStats};
@@ -168,6 +169,104 @@ mod _core {
         )
         .map_err(value_error)?;
         Ok(resolved.map(|(d, method)| (d.classes_um, d.values, method.as_str())))
+    }
+
+    /// `(mesh_um, weight_g, group_id, is_pan)` of a sieve row read from CSV.
+    type CsvSieveTuple = (f64, f64, Option<String>, bool);
+    /// `(finer_pct, group_id, size_um, time_s, depth_cm, temp_c, density_g_cm3)`.
+    type CsvPipetteTuple = (
+        f64,
+        Option<String>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+    );
+    /// `(group_id, method, classes_um, values, sieve rows, pipette rows,
+    /// oversize_excluded_weight_g)` of one sample.
+    type CsvSampleTuple = (
+        String,
+        &'static str,
+        Vec<f64>,
+        Vec<f64>,
+        Vec<CsvSieveTuple>,
+        Vec<CsvPipetteTuple>,
+        Option<f64>,
+    );
+
+    fn csv_sample_tuple(s: CsvSample) -> CsvSampleTuple {
+        (
+            s.group_id,
+            s.method.as_str(),
+            s.distribution.classes_um,
+            s.distribution.values,
+            s.sieve_rows
+                .into_iter()
+                .map(|(g, r)| (r.mesh_um, r.weight_g, g, r.is_pan))
+                .collect(),
+            s.pipette_rows
+                .into_iter()
+                .map(|(g, r)| {
+                    (
+                        r.finer_pct,
+                        g,
+                        r.size_um,
+                        r.time_s,
+                        r.depth_cm,
+                        r.temp_c,
+                        r.density_g_cm3,
+                    )
+                })
+                .collect(),
+            s.oversize_excluded_weight_g,
+        )
+    }
+
+    #[pyfunction]
+    fn read_sieve_pipette_csv(
+        content: &[u8],
+        name: &str,
+        pipette_basis: &str,
+        overlap_strategy: &str,
+    ) -> PyResult<Vec<CsvSampleTuple>> {
+        let basis: PipetteBasis = pipette_basis.parse().map_err(value_error)?;
+        let overlap: OverlapStrategy = overlap_strategy.parse().map_err(value_error)?;
+        let samples = sieve_pipette::read_sieve_pipette_csv(content, name, basis, overlap)
+            .map_err(value_error)?;
+        Ok(samples.into_iter().map(csv_sample_tuple).collect())
+    }
+
+    #[pyfunction]
+    fn write_sieve_pipette_csv(
+        sieve: Vec<SieveTuple>,
+        pipette: Vec<PipetteTuple>,
+        group_id: &str,
+    ) -> String {
+        sieve_pipette::write_sieve_pipette_csv(&sieve_rows(sieve), &pipette_rows(pipette), group_id)
+    }
+
+    #[pyfunction]
+    fn write_sieve_pipette_template(
+        group_ids: Vec<String>,
+        meshes_um: Vec<f64>,
+        pipette_diameters_um: Vec<f64>,
+        depth_cm: Option<f64>,
+        temp_c: Option<f64>,
+        density_g_cm3: Option<f64>,
+    ) -> PyResult<String> {
+        let settling = Settling {
+            depth_cm,
+            temp_c,
+            density_g_cm3,
+        };
+        sieve_pipette::write_sieve_pipette_template(
+            &group_ids,
+            &meshes_um,
+            &pipette_diameters_um,
+            settling,
+        )
+        .map_err(value_error)
     }
 
     #[pyfunction]

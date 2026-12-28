@@ -1,7 +1,7 @@
 //! Python's text rules for numbers and strings, so that the readers and
 //! writers behave and report as the Python versions did before the port.
 
-/// `str.isspace` for the Latin-1 range: Rust's whitespace plus \x1c–\x1f.
+/// `str.isspace`: Rust's whitespace plus \x1c–\x1f.
 fn py_is_space(c: char) -> bool {
     c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
 }
@@ -22,17 +22,33 @@ fn without_digit_underscores(s: &str) -> Option<String> {
     valid.then(|| chars.iter().filter(|&&c| c != '_').collect())
 }
 
-/// Python's `float()` on a stripped Latin-1 string.
+/// Python's `float()` on a stripped string; Python also reads non-ASCII
+/// decimal digits, Rust does not.
 pub(crate) fn py_float(s: &str) -> Option<f64> {
     without_digit_underscores(s)?.parse().ok()
 }
 
-/// Python's `int()` on a stripped Latin-1 string, limited to `i64`.
+/// Python's `int()` on a stripped string, limited to `i64`.
 pub(crate) fn py_int(s: &str) -> Option<i64> {
     without_digit_underscores(s)?.parse().ok()
 }
 
-/// Python's `repr()` of a Latin-1 string.
+/// Whether Python's `repr()` prints `c` as it is. Exact in the Latin-1
+/// range; above it, only whitespace, controls and common format characters
+/// are escaped, since Rust has no table of Unicode categories.
+fn py_printable(c: char) -> bool {
+    match u32::from(c) {
+        0x20..=0x7e | 0xa1..=0xac | 0xae..=0xff => true,
+        0..=0xff => false,
+        _ => {
+            !(c.is_whitespace()
+                || c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{feff}'))
+        }
+    }
+}
+
+/// Python's `repr()` of a string.
 pub(crate) fn py_repr(s: &str) -> String {
     let quote = if s.contains('\'') && !s.contains('"') {
         '"'
@@ -50,8 +66,15 @@ pub(crate) fn py_repr(s: &str) -> String {
                 out.push('\\');
                 out.push(c);
             }
-            c if matches!(u32::from(c), 0x20..=0x7e | 0xa1..=0xac | 0xae..=0xff) => out.push(c),
-            c => out.push_str(&format!("\\x{:02x}", u32::from(c))),
+            c if py_printable(c) => out.push(c),
+            c => {
+                let code = u32::from(c);
+                out.push_str(&match code {
+                    0..=0xff => format!("\\x{code:02x}"),
+                    0x100..=0xffff => format!("\\u{code:04x}"),
+                    _ => format!("\\U{code:08x}"),
+                });
+            }
         }
     }
     out.push(quote);
@@ -73,8 +96,22 @@ fn python_exponent(exp: i32) -> String {
     format!("e{sign}{:02}", exp.abs())
 }
 
-/// Python's `repr()` of a finite float.
+/// Python's text for NaN and the infinities.
+fn non_finite(x: f64) -> Option<String> {
+    if x.is_nan() {
+        Some("nan".to_owned())
+    } else if x.is_infinite() {
+        Some(if x > 0.0 { "inf" } else { "-inf" }.to_owned())
+    } else {
+        None
+    }
+}
+
+/// Python's `repr()` of a float.
 pub(crate) fn py_float_repr(x: f64) -> String {
+    if let Some(text) = non_finite(x) {
+        return text;
+    }
     let sci = format!("{x:e}");
     let (mantissa, exp) = split_exponent(&sci);
     if (-4..16).contains(&exp) {
@@ -97,8 +134,11 @@ fn strip_fraction_zeros(s: &str) -> &str {
     }
 }
 
-/// Python's `format(x, "g")` of a finite float.
+/// Python's `format(x, "g")` of a float.
 pub(crate) fn py_format_g(x: f64) -> String {
+    if let Some(text) = non_finite(x) {
+        return text;
+    }
     if x == 0.0 {
         return if x.is_sign_negative() { "-0" } else { "0" }.to_owned();
     }
@@ -139,7 +179,14 @@ mod tests {
             py_repr("a\tb\\\u{7f}\u{a0}\u{ad}é"),
             "'a\\tb\\\\\\x7f\\xa0\\xadé'"
         );
+        assert_eq!(
+            py_repr("a\u{200b}\u{3000}b\u{1f600}ü"),
+            "'a\\u200b\\u3000b\u{1f600}ü'"
+        );
         assert_eq!(py_float_repr(8.0), "8.0");
+        assert_eq!(py_float_repr(f64::NAN), "nan");
+        assert_eq!(py_float_repr(f64::NEG_INFINITY), "-inf");
+        assert_eq!(py_format_g(f64::INFINITY), "inf");
         assert_eq!(py_float_repr(-0.0), "-0.0");
         assert_eq!(py_float_repr(1e-5), "1e-05");
         assert_eq!(py_float_repr(1e-4), "0.0001");
