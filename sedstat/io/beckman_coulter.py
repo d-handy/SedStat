@@ -5,14 +5,23 @@ File format
 Sections are delimited by square-bracket headers, e.g. [#Bindiam].
 Relevant sections:
 
-  [#Bindiam]     — class boundaries in µm (one value per line)
-  [#Binheight]   — volume % per class (one value per line), averaged over runs
+  [#Bindiam]     — channel edges in µm (one value per line)
+  [#Binheight]   — volume % per channel (one value per line), averaged over runs
   [SizeStats]    — device-computed statistics as key=value pairs
                    (Mean, Mode, Median, SD, Skew, Kurtosis,
                     FWMean, FWMedian, FWSD, FWSkew, FWKurt)
   [SIsave0]      — sample metadata: GroupID, Density, Operator, etc.;
                    fields without an LSRecord attribute go to extra_meta
   [Size0] …      — per-run metadata; Obs field = obscuration / concentration %
+
+The LS 13 320 writes as many [#Bindiam] as [#Binheight] values: the lower
+edge of each channel, then the upper edge of the last channel, and a 0 as
+the last [#Binheight] value. The reader drops that 0, so ``classes_um`` holds
+one edge more than ``values``. Files with one [#Bindiam] value more than
+[#Binheight] values are taken as they are.
+
+The reader is meant for averaged .$av files. In single-run .$ls files the
+[#Binheight] values do not sum to 100, so ``compute_all`` rejects them.
 
 Files are read as latin-1 (common in Coulter LS exports). [#Bindiam] and
 [#Binheight] are parsed strictly: a value that is not a finite float is an
@@ -33,8 +42,8 @@ class LSRecord:
     """Raw data read from one Beckman Coulter LS .$av file."""
 
     path: Path
-    classes_um: list[float]  # class boundaries in µm, as listed in [#Bindiam]
-    values: list[float]  # volume % per class (averaged over runs)
+    classes_um: list[float]  # channel edges in µm from [#Bindiam], one more than values
+    values: list[float]  # volume % per channel (averaged over runs)
     concentration: float | None  # mean obscuration / concentration [%]
 
     group_id: str | None = None  # sample group identifier from [SIsave0]
@@ -200,6 +209,27 @@ def _validate_sections(sections: _Sections, path: Path) -> None:
             )
 
 
+def _drop_placeholder(sections: _Sections, path: Path) -> list[float]:
+    """Return the channel values without the instrument's trailing placeholder.
+
+    With equal counts, [#Bindiam] holds the lower edge of each channel plus
+    the upper edge of the last one, so the last [#Binheight] value belongs to
+    no channel. Checked against the [SizeStats] of an LS 13 320 file (#94).
+    """
+    values = sections.values
+    if len(sections.classes) != len(values):
+        return values
+    if len(values) < 2:
+        raise ValueError(f"[#Binheight] in {path.name} holds no channel besides the placeholder.")
+    if values[-1] != 0.0:
+        raise ValueError(
+            f"[#Bindiam] and [#Binheight] both have {len(values)} values in {path.name}; "
+            f"the last [#Binheight] value follows the coarsest channel edge and must be 0, "
+            f"got {values[-1]:g}."
+        )
+    return values[:-1]
+
+
 def _resolve_num_runs(meta: dict[str, str], extra_meta: dict[str, str]) -> int | None:
     num_runs_str = meta.get("NumRuns") or extra_meta.get("common.NumRuns")
     if num_runs_str is None:
@@ -239,8 +269,9 @@ def read_ls_file(path: str | Path) -> LSRecord:
         FileNotFoundError: If the path is not an existing file.
         ValueError: If [#Bindiam] or [#Binheight] is missing or holds a value
             that is not a finite number, if the class boundaries are not
-            strictly increasing, or if the number of boundaries does not match
-            the number of values (N or N+1 boundaries for N values).
+            strictly increasing, if the number of boundaries does not match
+            the number of values (N or N+1 boundaries for N values), or if
+            with N boundaries the last value is not 0 or is the only value.
     """
     path = Path(path)
     if not path.is_file():
@@ -251,6 +282,7 @@ def read_ls_file(path: str | Path) -> LSRecord:
 
     sections = _parse_sections(lines, path)
     _validate_sections(sections, path)
+    values = _drop_placeholder(sections, path)
 
     concentration = (
         sum(sections.concentrations) / len(sections.concentrations)
@@ -261,7 +293,7 @@ def read_ls_file(path: str | Path) -> LSRecord:
     return LSRecord(
         path=path,
         classes_um=sections.classes,
-        values=sections.values,
+        values=values,
         concentration=concentration,
         group_id=sections.meta.get("GroupID"),
         density=_resolve_density(sections.meta),

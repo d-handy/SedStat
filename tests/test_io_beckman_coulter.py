@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import tempfile
 from pathlib import Path
 
@@ -128,6 +129,49 @@ class TestBoundariesAndValues:
 
     def test_values_sum_near_100(self):
         assert abs(sum(self.rec.values) - 100.0) < 0.1
+
+
+class TestInstrumentChannelLayout:
+    """The LS 13 320 writes as many [#Bindiam] as [#Binheight] values.
+
+    [#Bindiam] holds the lower edge of each channel plus the upper edge of
+    the last one; the last [#Binheight] value is a placeholder 0 (#94).
+    """
+
+    @staticmethod
+    def _write(tmp_path, heights: str) -> Path:
+        path = tmp_path / "instrument.$av"
+        path.write_text(
+            "[#Bindiam]\n2\n4\n8\n16\n32\n64\n[#Binheight]\n" + heights,
+            encoding="latin-1",
+        )
+        return path
+
+    def test_last_value_is_dropped(self, tmp_path):
+        rec = read_ls_file(self._write(tmp_path, "5\n20\n50\n20\n5\n0\n"))
+        assert rec.classes_um == [2.0, 4.0, 8.0, 16.0, 32.0, 64.0]
+        assert rec.values == [5.0, 20.0, 50.0, 20.0, 5.0]
+
+    def test_median_lies_in_the_channel_above_its_lower_edge(self, tmp_path):
+        """The symmetric distribution has its median at the centre of 8-16 µm.
+
+        Reading the edges as upper bounds put it at the centre of 4-8 µm.
+        """
+        from sedstat.core.statistics import compute_all
+
+        rec = read_ls_file(self._write(tmp_path, "5\n20\n50\n20\n5\n0\n"))
+        p50 = compute_all(rec.classes_um, rec.values).percentiles.p50
+        assert p50 == pytest.approx(math.sqrt(8.0 * 16.0), abs=1e-9)
+
+    def test_nonzero_last_value_raises(self, tmp_path):
+        with pytest.raises(ValueError, match=r"last \[#Binheight\] value .* must be 0, got 5"):
+            read_ls_file(self._write(tmp_path, "5\n20\n50\n20\n0\n5\n"))
+
+    def test_placeholder_alone_raises(self, tmp_path):
+        path = tmp_path / "single.$av"
+        path.write_text("[#Bindiam]\n2\n[#Binheight]\n0\n", encoding="latin-1")
+        with pytest.raises(ValueError, match="no channel besides the placeholder"):
+            read_ls_file(path)
 
 
 # ---------------------------------------------------------------------------
