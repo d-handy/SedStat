@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `read_ls_file` put every Beckman Coulter LS channel one channel too fine.
+  The LS 13 320 lists the lower edge of each channel in `[#Bindiam]`, then
+  the upper edge of the last one, and ends `[#Binheight]` with a 0. The
+  reader now drops that 0, so `values` has one entry fewer than
+  `classes_um`, and raises `ValueError` if it is not 0 (#94)
+
 ## [0.1.0a1] - 2026-12-28
 
 ### Added
