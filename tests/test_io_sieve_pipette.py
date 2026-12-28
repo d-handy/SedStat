@@ -262,7 +262,7 @@ class TestPipetteRowValidation:
 
     def test_finer_pct_rising_towards_finer_diameters_raises(self):
         rows = [PipetteRow(finer_pct=10.0, size_um=20), PipetteRow(finer_pct=15.0, size_um=2)]
-        with pytest.raises(ValueError, match=r"got 10.0 at 20 µm but 15.0 at 2 µm"):
+        with pytest.raises(ValueError, match=r"got 10.0 at 20.0 µm but 15.0 at 2.0 µm"):
             pipette_to_distribution(rows)
 
     def test_all_zero_raises(self):

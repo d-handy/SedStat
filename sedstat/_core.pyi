@@ -55,3 +55,25 @@ def parse_av(
     list[float | None],
     list[tuple[str, str]],
 ]: ...
+def sieve_to_distribution(
+    rows: list[tuple[float, float, bool]],
+) -> tuple[list[float], list[float]]: ...
+def pipette_to_distribution(
+    rows: list[tuple[float, float | None, float | None, float | None, float | None, float | None]],
+) -> tuple[list[float], list[float]]: ...
+def combine_sieve_pipette(
+    sieve: list[tuple[float, float, bool]],
+    pipette: list[
+        tuple[float, float | None, float | None, float | None, float | None, float | None]
+    ],
+    pipette_basis: str,
+    overlap_strategy: str,
+) -> tuple[list[float], list[float]]: ...
+def resolve_sieve_pipette_distribution(
+    sieve: list[tuple[float, float, bool]],
+    pipette: list[
+        tuple[float, float | None, float | None, float | None, float | None, float | None]
+    ],
+    pipette_basis: str,
+    overlap_strategy: str,
+) -> tuple[list[float], list[float], str] | None: ...
