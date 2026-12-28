@@ -56,11 +56,11 @@ import csv
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
-from sedstat.core.stokes import stokes_settling_diameter_um, stokes_settling_time_s
+from sedstat import _core
+from sedstat.core.stokes import stokes_settling_time_s
 
 _DEFAULT_PARTICLE_DENSITY_G_CM3 = 2.65
 
@@ -134,37 +134,14 @@ class SievePipetteRecord:
     extra_meta: dict[str, str] = field(default_factory=dict[str, str])
 
 
-def _normalize_to_100(values: list[float], context: str) -> list[float]:
-    total = sum(values)
-    if total == 0:
-        raise ValueError(f"{context} weights sum to zero.")
-    return [v / total * 100.0 for v in values]
+def _sieve_tuples(rows: list[SieveRow]) -> list[tuple[float, float, bool]]:
+    return [(r.mesh_um, r.weight_g, bool(r.is_pan)) for r in rows]
 
 
-def _validate_sieve_pan(rows: list[SieveRow], sorted_rows: list[SieveRow]) -> None:
-    """Raise if the pan-row invariants aren't satisfied.
-
-    The pan row must sort first (mesh_um=0) because sieve_to_distribution's
-    shift is purely positional, so a row flagged as the pan that does not
-    sort first is an input inconsistency, not something to work around.
-    """
-    flagged_pan_rows = [r for r in rows if r.is_pan]
-    if len(flagged_pan_rows) > 1:
-        raise ValueError("more than one sieve row is marked is_pan=True.")
-
-    first = sorted_rows[0]
-    if flagged_pan_rows and flagged_pan_rows[0] is not first:
-        raise ValueError(
-            "the row marked is_pan=True must have the smallest mesh_um "
-            "(mesh_um=0 by convention) so it sorts first; got "
-            f"mesh_um={flagged_pan_rows[0].mesh_um}, but "
-            f"mesh_um={first.mesh_um} sorts first."
-        )
-    if not (first.is_pan or first.mesh_um == 0):
-        raise ValueError(
-            "sieve rows must include a pan fraction (mesh_um=0) to close "
-            "the distribution at the fine end."
-        )
+def _pipette_tuples(
+    rows: list[PipetteRow],
+) -> list[tuple[float, float | None, float | None, float | None, float | None, float | None]]:
+    return [(r.finer_pct, r.size_um, r.time_s, r.depth_cm, r.temp_c, r.density_g_cm3) for r in rows]
 
 
 def sieve_to_distribution(rows: list[SieveRow]) -> tuple[list[float], list[float]]:
@@ -184,78 +161,7 @@ def sieve_to_distribution(rows: list[SieveRow]) -> tuple[list[float], list[float
         ValueError: If *rows* is empty, holds duplicate mesh sizes, has no
             pan row or more than one, carries only the pan, or weighs zero.
     """
-    if not rows:
-        raise ValueError("sieve rows must not be empty.")
-
-    sorted_rows = sorted(rows, key=lambda r: r.mesh_um)
-
-    mesh_values = [r.mesh_um for r in sorted_rows]
-    if len(set(mesh_values)) != len(mesh_values):
-        raise ValueError("duplicate mesh_um values in sieve rows.")
-
-    _validate_sieve_pan(rows, sorted_rows)
-
-    if len(sorted_rows) < 2:
-        raise ValueError(
-            "sieve rows must include at least one real sieve mesh in addition to the pan."
-        )
-
-    classes_um = [r.mesh_um for r in sorted_rows[1:]]
-    values = _normalize_to_100([r.weight_g for r in sorted_rows[:-1]], "sieve")
-    return classes_um, values
-
-
-def _resolve_pipette_diameter(row: PipetteRow) -> float:
-    """Resolve one pipette row's equivalent diameter (µm), direct or Stokes."""
-    has_raw = row.time_s is not None and row.depth_cm is not None and row.temp_c is not None
-
-    if row.size_um is not None:
-        if has_raw:
-            raise ValueError(
-                "pipette row has both size_um and raw Stokes inputs "
-                "(time_s/depth_cm/temp_c) — ambiguous, provide only one."
-            )
-        return row.size_um
-
-    if row.time_s is None or row.depth_cm is None or row.temp_c is None:
-        raise ValueError("pipette row needs either size_um, or time_s+depth_cm+temp_c.")
-
-    return stokes_settling_diameter_um(
-        row.time_s,
-        row.depth_cm,
-        row.temp_c,
-        row.density_g_cm3 or _DEFAULT_PARTICLE_DENSITY_G_CM3,
-    )
-
-
-def _cumulative_draws(rows: list[PipetteRow]) -> list[tuple[float, float]]:
-    """Resolve each draw to ``(diameter_um, finer_pct)``, sorted by diameter."""
-    if not rows:
-        raise ValueError("pipette rows must not be empty.")
-
-    draws = sorted(
-        ((_resolve_pipette_diameter(row), row.finer_pct) for row in rows),
-        key=lambda draw: draw[0],
-    )
-    diameters = [d for d, _ in draws]
-    if len(set(diameters)) != len(diameters):
-        raise ValueError("duplicate resolved diameters in pipette rows.")
-    for d, finer in draws:
-        if not 0.0 <= finer <= 100.0:
-            raise ValueError(f"pipette draw at {d} µm: finer_pct must be 0-100; got {finer}.")
-    for (d_fine, finer_fine), (d_coarse, finer_coarse) in pairwise(draws):
-        if finer_fine > finer_coarse:
-            raise ValueError(
-                f"pipette finer_pct must not rise towards finer diameters; got "
-                f"{finer_coarse} at {d_coarse} µm but {finer_fine} at {d_fine} µm."
-            )
-    return draws
-
-
-def _class_percentages(draws: list[tuple[float, float]]) -> list[float]:
-    """Differences between consecutive cumulative draws, finest class first."""
-    finer = [f for _, f in draws]
-    return [finer[0], *(coarse - fine for fine, coarse in pairwise(finer))]
+    return _core.sieve_to_distribution(_sieve_tuples(rows))
 
 
 def pipette_to_distribution(rows: list[PipetteRow]) -> tuple[list[float], list[float]]:
@@ -281,54 +187,7 @@ def pipette_to_distribution(rows: list[PipetteRow]) -> tuple[list[float], list[f
             ``finer_pct`` lies outside 0-100 or rises towards finer
             diameters, or every ``finer_pct`` is zero.
     """
-    draws = _cumulative_draws(rows)
-    values = _class_percentages(draws)
-    total = sum(values)
-    if total == 0:
-        raise ValueError("pipette finer_pct values are all zero.")
-    return [d for d, _ in draws], [v / total * 100.0 for v in values]
-
-
-def _drop_overlap(
-    draws: list[tuple[float, float]],
-    finest_mesh_um: float,
-    overlap_strategy: Literal["truncate", "reject"],
-) -> list[tuple[float, float]]:
-    """Apply *overlap_strategy* to draws at or above the finest mesh."""
-    if draws[-1][0] < finest_mesh_um:
-        return draws
-    if overlap_strategy == "reject":
-        raise ValueError(
-            f"pipette diameter range (up to {draws[-1][0]} µm) overlaps the "
-            f"sieve range (finest mesh {finest_mesh_um} µm) — cannot combine "
-            'without double-counting. Pass overlap_strategy="truncate" to '
-            "drop the overlapping draws instead of rejecting."
-        )
-    kept = [draw for draw in draws if draw[0] < finest_mesh_um]
-    if not kept:
-        raise ValueError(
-            f"every pipette diameter reaches the sieve stack's finest mesh "
-            f"({finest_mesh_um} µm) — nothing left to combine."
-        )
-    return kept
-
-
-def _split_pan(
-    draws: list[tuple[float, float]],
-    pan_pct: float,
-    pipette_basis: Literal["sample", "fines"],
-) -> list[float]:
-    """Percent of the sample in each pipette class and in the rest of the pan."""
-    coarsest_finer = draws[-1][1]
-    if pipette_basis == "fines":
-        scale = pan_pct / 100.0
-        return [v * scale for v in [*_class_percentages(draws), 100.0 - coarsest_finer]]
-    if coarsest_finer > pan_pct:
-        raise ValueError(
-            f"pipette finer_pct at {draws[-1][0]} µm ({coarsest_finer}) exceeds "
-            f"the pan's share of the sample ({pan_pct})."
-        )
-    return [*_class_percentages(draws), pan_pct - coarsest_finer]
+    return _core.pipette_to_distribution(_pipette_tuples(rows))
 
 
 def combine_sieve_pipette(
@@ -372,28 +231,13 @@ def combine_sieve_pipette(
             :func:`sieve_to_distribution` or :func:`pipette_to_distribution`,
             a draw overlaps the sieves under ``overlap_strategy="reject"``,
             truncation leaves no draw, ``finer_pct`` exceeds the pan share
-            under ``pipette_basis="sample"``, or the combined distribution
-            sums to zero.
+            under ``pipette_basis="sample"``, the combined distribution
+            sums to zero, or *pipette_basis* or *overlap_strategy* is not one
+            of the values above.
     """
-    if not sieve_rows or not pipette_rows:
-        raise ValueError("both sieve and pipette rows must be non-empty.")
-
-    sieve_classes_um, _ = sieve_to_distribution(sieve_rows)
-    sorted_sieve = sorted(sieve_rows, key=lambda r: r.mesh_um)
-    sample_weight = sum(r.weight_g for r in sorted_sieve)
-    pan_pct = sorted_sieve[0].weight_g / sample_weight * 100.0
-    finest_mesh_um = sieve_classes_um[0]
-
-    draws = _drop_overlap(_cumulative_draws(pipette_rows), finest_mesh_um, overlap_strategy)
-    pan_values = _split_pan(draws, pan_pct, pipette_basis)
-    sieve_values = [r.weight_g / sample_weight * 100.0 for r in sorted_sieve[1:-1]]
-    classes_um = [*(d for d, _ in draws), *sieve_classes_um]
-    values = [*pan_values, *sieve_values]
-
-    total = sum(values)
-    if total == 0:
-        raise ValueError("combined values sum to zero.")
-    return classes_um, [v / total * 100.0 for v in values]
+    return _core.combine_sieve_pipette(
+        _sieve_tuples(sieve_rows), _pipette_tuples(pipette_rows), pipette_basis, overlap_strategy
+    )
 
 
 def _parse_float(text: str, column: str, line_no: int) -> float | None:
@@ -539,21 +383,13 @@ def resolve_sieve_pipette_distribution(
         ValueError: With *no_data_message* if neither row list holds data,
             or whatever the underlying conversion raises.
     """
-    if sieve_rows and pipette_rows:
-        classes_um, values = combine_sieve_pipette(
-            sieve_rows,
-            pipette_rows,
-            pipette_basis=pipette_basis,
-            overlap_strategy=overlap_strategy,
-        )
-        return classes_um, values, "combined"
-    if sieve_rows:
-        classes_um, values = sieve_to_distribution(sieve_rows)
-        return classes_um, values, "sieve"
-    if pipette_rows:
-        classes_um, values = pipette_to_distribution(pipette_rows)
-        return classes_um, values, "pipette"
-    raise ValueError(no_data_message)
+    resolved = _core.resolve_sieve_pipette_distribution(
+        _sieve_tuples(sieve_rows), _pipette_tuples(pipette_rows), pipette_basis, overlap_strategy
+    )
+    if resolved is None:
+        raise ValueError(no_data_message)
+    classes_um, values, method = resolved
+    return classes_um, values, cast(Literal["sieve", "pipette", "combined"], method)
 
 
 def _build_record(

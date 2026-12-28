@@ -8,6 +8,9 @@ mod _core {
     use sedstat_core::classification::{self, Measure, Scheme};
     use sedstat_core::fractions::{self, Fractions};
     use sedstat_core::io::beckman_coulter::{self, DeviceStats};
+    use sedstat_core::io::sieve_pipette::{
+        self, Distribution, OverlapStrategy, PipetteBasis, PipetteRow, SieveRow,
+    };
     use sedstat_core::percentiles::PercentileInterpolation;
     use sedstat_core::statistics::{self, ArithmeticMidpoint, FolkWardStats, MomentStats};
     use sedstat_core::stokes;
@@ -69,6 +72,102 @@ mod _core {
             device_stats_list(av.device),
             av.extra_meta,
         ))
+    }
+
+    /// `(mesh_um, weight_g, is_pan)` of one sieve row.
+    type SieveTuple = (f64, f64, bool);
+    /// `(finer_pct, size_um, time_s, depth_cm, temp_c, density_g_cm3)` of one draw.
+    type PipetteTuple = (
+        f64,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+        Option<f64>,
+    );
+
+    fn sieve_rows(rows: Vec<SieveTuple>) -> Vec<SieveRow> {
+        rows.into_iter()
+            .map(|(mesh_um, weight_g, is_pan)| SieveRow {
+                mesh_um,
+                weight_g,
+                is_pan,
+            })
+            .collect()
+    }
+
+    fn pipette_rows(rows: Vec<PipetteTuple>) -> Vec<PipetteRow> {
+        rows.into_iter()
+            .map(
+                |(finer_pct, size_um, time_s, depth_cm, temp_c, density_g_cm3)| PipetteRow {
+                    finer_pct,
+                    size_um,
+                    time_s,
+                    depth_cm,
+                    temp_c,
+                    density_g_cm3,
+                },
+            )
+            .collect()
+    }
+
+    fn distribution_pair(d: Distribution) -> (Vec<f64>, Vec<f64>) {
+        (d.classes_um, d.values)
+    }
+
+    #[pyfunction]
+    fn sieve_to_distribution(rows: Vec<SieveTuple>) -> PyResult<(Vec<f64>, Vec<f64>)> {
+        sieve_pipette::sieve_to_distribution(&sieve_rows(rows))
+            .map(distribution_pair)
+            .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn pipette_to_distribution(rows: Vec<PipetteTuple>) -> PyResult<(Vec<f64>, Vec<f64>)> {
+        sieve_pipette::pipette_to_distribution(&pipette_rows(rows))
+            .map(distribution_pair)
+            .map_err(value_error)
+    }
+
+    #[pyfunction]
+    fn combine_sieve_pipette(
+        sieve: Vec<SieveTuple>,
+        pipette: Vec<PipetteTuple>,
+        pipette_basis: &str,
+        overlap_strategy: &str,
+    ) -> PyResult<(Vec<f64>, Vec<f64>)> {
+        let basis: PipetteBasis = pipette_basis.parse().map_err(value_error)?;
+        let overlap: OverlapStrategy = overlap_strategy.parse().map_err(value_error)?;
+        sieve_pipette::combine_sieve_pipette(
+            &sieve_rows(sieve),
+            &pipette_rows(pipette),
+            basis,
+            overlap,
+        )
+        .map(distribution_pair)
+        .map_err(value_error)
+    }
+
+    type ResolvedDistribution = Option<(Vec<f64>, Vec<f64>, &'static str)>;
+
+    /// Returns classes, values and the method name, or `None` without rows.
+    #[pyfunction]
+    fn resolve_sieve_pipette_distribution(
+        sieve: Vec<SieveTuple>,
+        pipette: Vec<PipetteTuple>,
+        pipette_basis: &str,
+        overlap_strategy: &str,
+    ) -> PyResult<ResolvedDistribution> {
+        let basis: PipetteBasis = pipette_basis.parse().map_err(value_error)?;
+        let overlap: OverlapStrategy = overlap_strategy.parse().map_err(value_error)?;
+        let resolved = sieve_pipette::resolve_distribution(
+            &sieve_rows(sieve),
+            &pipette_rows(pipette),
+            basis,
+            overlap,
+        )
+        .map_err(value_error)?;
+        Ok(resolved.map(|(d, method)| (d.classes_um, d.values, method.as_str())))
     }
 
     #[pyfunction]
