@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The docs page on GRADISTAT gave 0 µm as the lower boundary of the pan for
+  the arithmetic moments. Published GRADISTAT v9.1 output shows 10 phi
+  (0.98 µm), as for the geometric and logarithmic moments (#106)
 - `read_sieve_pipette_csv` raised `AttributeError` on a row with fewer
   fields than the header. Missing cells at the end of a row now count as
   empty (#108)

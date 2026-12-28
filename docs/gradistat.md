@@ -7,8 +7,11 @@ the Beckman Coulter LS 13 320, this page says how and why.
 ## GRADISTAT v9.1
 
 The GRADISTAT behaviour below is read from the v9.1 workbook: the VBA module
-`Module1` and the formulas of its hidden sheet "Calculations". It has not yet
-been compared with GRADISTAT output.
+`Module1` and the formulas of its hidden sheet "Calculations". The lower
+boundaries of the pan were checked against published GRADISTAT v9.1 output
+for 53 sieve samples (Kappelmann et al. 2024,
+[doi:10.1594/PANGAEA.965835](https://doi.org/10.1594/PANGAEA.965835)).
+GRADISTAT itself has not yet been run for a comparison.
 
 ### Lower boundary of the finest class
 
@@ -23,8 +26,8 @@ statistic:
 | Statistic | Lower boundary of the pan | Where |
 |---|---|---|
 | Percentiles phi16 to phi95, and D10, D50, D90 | 8 phi (3.9 µm) | `Module1`, for example `GreaterPhi = 8` when the percentile falls into the pan |
-| The phi column of the cumulative curve, used by phi5 and the logarithmic moments | 10 phi (0.98 µm) | "Calculations", column C: `IF(A31=0, IF(C30<10, 10, …))` |
-| Arithmetic midpoint, used by the arithmetic moments | 0 µm, so the midpoint is half the finest sieve size | "Calculations", column B: `(A30+A31)/2` |
+| The phi column of the cumulative curve, used by phi5 and the geometric and logarithmic moments | 10 phi (0.98 µm) | "Calculations", column C: `IF(A31=0, IF(C30<10, 10, …))` |
+| Arithmetic midpoint, used by the arithmetic moments | 10 phi (0.98 µm), so the midpoint is (0.98 µm + finest sieve) / 2 | "Calculations", column B: `(A30+A31)/2`; the boundary is taken from the published output, not from the formula |
 
 The 8 phi boundary is fixed. When the finest sieve is finer than 3.9 µm, as
 with a pipette draw at 2 µm, it lies above that sieve, and the percentiles in
@@ -40,10 +43,12 @@ taken from the literature. `GrainSizeResult.finest_lower_assumed` is true when
 the statistics depend on it. Fractions with a limit inside such a class are
 NaN.
 
-With `finest_lower_um=3.9`, SedStat's percentiles use the same pan boundary as
-GRADISTAT's phi16 to phi95, as long as the finest sieve is coarser than
-3.9 µm. The moments still differ, because GRADISTAT uses other boundaries for
-them.
+With `finest_lower_um=3.90625` (8 phi), SedStat's percentiles and Folk and
+Ward statistics use the same pan boundary as GRADISTAT, as long as the finest
+sieve is coarser than that. With `finest_lower_um=0.9765625` (10 phi), its
+arithmetic, geometric and logarithmic moments do. No single value reproduces
+both. The rounded values 3.9 and 0.98 shift the results in the last digits
+GRADISTAT shows.
 
 For sieve data with 63, 125 and 250 µm and 10, 45 and 45 % (the 10 % is the
 pan), P5 depends on the boundary:
