@@ -31,10 +31,10 @@ Unparseable metadata lines are ignored.
 
 from __future__ import annotations
 
-import contextlib
-import math
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from sedstat import _core
 
 
 @dataclass
@@ -67,194 +67,6 @@ class LSRecord:
     extra_meta: dict[str, str] = field(default_factory=dict[str, str])
 
 
-_STAT_KEYS = {
-    "Mean": "device_mean_um",
-    "Mode": "device_mode_um",
-    "Median": "device_median_um",
-    "SD": "device_std_um",
-    "Skew": "device_skew",
-    "Kurtosis": "device_excess_kurtosis",
-    "FWMean": "device_fw_mean_phi",
-    "FWMedian": "device_fw_median_phi",
-    "FWSD": "device_fw_std_phi",
-    "FWSkew": "device_fw_skew",
-    "FWKurt": "device_fw_kurt",
-}
-
-_SISAVE0_RECORD_FIELDS = {"GroupID", "Density", "Operator"}
-
-
-class _Sections:
-    """Accumulates the parsed content of each bracketed section."""
-
-    def __init__(self) -> None:
-        self.classes: list[float] = []
-        self.values: list[float] = []
-        self.concentrations: list[float] = []
-        self.stats: dict[str, float] = {}
-        self.meta: dict[str, str] = {}
-        self.extra_meta: dict[str, str] = {}
-
-
-def _append_float(target: list[float], text: str) -> None:
-    with contextlib.suppress(ValueError):
-        target.append(float(text))
-
-
-def _append_bin_value(target: list[float], line: str, where: str) -> None:
-    if not line:
-        return
-    try:
-        value = float(line)
-    except ValueError:
-        value = math.nan
-    if not math.isfinite(value):
-        raise ValueError(f"Unreadable value {line!r} in {where}.")
-    target.append(value)
-
-
-def _split_kv(line: str) -> tuple[str, str] | None:
-    if "=" not in line:
-        return None
-    key, _, val = line.partition("=")
-    return key.strip(), val.strip()
-
-
-def _handle_size_stats(line: str, sections: _Sections) -> None:
-    kv = _split_kv(line)
-    if kv is None:
-        return
-    key, val = kv
-    if key not in _STAT_KEYS:
-        return
-    with contextlib.suppress(ValueError):
-        sections.stats[_STAT_KEYS[key]] = float(val)
-
-
-def _handle_sisave0(line: str, sections: _Sections) -> None:
-    kv = _split_kv(line)
-    if kv is None:
-        return
-    key, val = kv
-    sections.meta[key] = val
-    if key not in _SISAVE0_RECORD_FIELDS:
-        sections.extra_meta[f"SIsave0.{key}"] = val
-
-
-def _handle_size_run(line: str, block: str, sections: _Sections) -> None:
-    kv = _split_kv(line)
-    if kv is None:
-        return
-    key, val = kv
-    if key == "Obs":
-        _append_float(sections.concentrations, val)
-    else:
-        sections.extra_meta[f"{block}.{key}"] = val
-
-
-def _handle_common(line: str, sections: _Sections) -> None:
-    kv = _split_kv(line)
-    if kv is not None:
-        sections.extra_meta[f"common.{kv[0]}"] = kv[1]
-
-
-_BLOCK_HANDLERS = {
-    "SizeStats": _handle_size_stats,
-    "SIsave0": _handle_sisave0,
-    "common": _handle_common,
-}
-
-
-def _dispatch_line(line: str, block: str, sections: _Sections, where: str) -> None:
-    if block == "#Bindiam":
-        _append_bin_value(sections.classes, line, f"[{block}] at {where}")
-    elif block == "#Binheight":
-        _append_bin_value(sections.values, line, f"[{block}] at {where}")
-    elif block in _BLOCK_HANDLERS:
-        _BLOCK_HANDLERS[block](line, sections)
-    elif block.startswith("Size") and block[4:].isdigit():
-        _handle_size_run(line, block, sections)
-
-
-def _parse_sections(lines: list[str], path: Path) -> _Sections:
-    sections = _Sections()
-    block: str | None = None
-
-    for line_no, raw_line in enumerate(lines, start=1):
-        line = raw_line.strip()
-        if line.startswith("[") and line.endswith("]"):
-            block = line[1:-1]
-        elif block is not None:
-            _dispatch_line(line, block, sections, f"line {line_no} of {path.name}")
-
-    return sections
-
-
-def _validate_sections(sections: _Sections, path: Path) -> None:
-    if not sections.classes:
-        raise ValueError(f"No class boundaries ([#Bindiam]) found in {path.name}.")
-    if not sections.values:
-        raise ValueError(f"No measurement data ([#Binheight]) found in {path.name}.")
-    n_classes, n_values = len(sections.classes), len(sections.values)
-    if n_classes not in (n_values, n_values + 1):
-        raise ValueError(
-            f"[#Bindiam] has {n_classes} values and [#Binheight] has {n_values} in "
-            f"{path.name}; expected {n_values} or {n_values + 1} class boundaries."
-        )
-    for i in range(len(sections.classes) - 1):
-        if sections.classes[i] >= sections.classes[i + 1]:
-            raise ValueError(
-                f"Class boundaries must be strictly increasing in {path.name}; "
-                f"found {sections.classes[i]} ≥ {sections.classes[i + 1]} at position {i}."
-            )
-
-
-def _drop_placeholder(sections: _Sections, path: Path) -> list[float]:
-    """Return the channel values without the instrument's trailing placeholder.
-
-    With equal counts, [#Bindiam] holds the lower edge of each channel plus
-    the upper edge of the last one, so the last [#Binheight] value belongs to
-    no channel. Checked against the [SizeStats] of an LS 13 320 file (#94).
-    """
-    values = sections.values
-    if len(sections.classes) != len(values):
-        return values
-    if len(values) < 2:
-        raise ValueError(f"[#Binheight] in {path.name} holds no channel besides the placeholder.")
-    if values[-1] != 0.0:
-        raise ValueError(
-            f"[#Bindiam] and [#Binheight] both have {len(values)} values in {path.name}; "
-            f"the last [#Binheight] value follows the coarsest channel edge and must be 0, "
-            f"got {values[-1]:g}."
-        )
-    return values[:-1]
-
-
-def _resolve_num_runs(meta: dict[str, str], extra_meta: dict[str, str]) -> int | None:
-    num_runs_str = meta.get("NumRuns") or extra_meta.get("common.NumRuns")
-    if num_runs_str is None:
-        # e.g. Size0.NumRuns
-        for key, val in extra_meta.items():
-            if key.endswith(".NumRuns"):
-                num_runs_str = val
-                break
-    if num_runs_str is None:
-        return None
-    try:
-        return int(num_runs_str)
-    except ValueError:
-        return None
-
-
-def _resolve_density(meta: dict[str, str]) -> float | None:
-    if "Density" not in meta:
-        return None
-    try:
-        return float(meta["Density"])
-    except ValueError:
-        return None
-
-
 def read_ls_file(path: str | Path) -> LSRecord:
     """Parse a Beckman Coulter LS .$av export file.
 
@@ -277,28 +89,40 @@ def read_ls_file(path: str | Path) -> LSRecord:
     if not path.is_file():
         raise FileNotFoundError(f"File not found: {path}")
 
-    with path.open(encoding="latin-1") as fh:
-        lines = fh.readlines()
-
-    sections = _parse_sections(lines, path)
-    _validate_sections(sections, path)
-    values = _drop_placeholder(sections, path)
-
-    concentration = (
-        sum(sections.concentrations) / len(sections.concentrations)
-        if sections.concentrations
-        else None
+    (
+        classes_um,
+        values,
+        concentration,
+        group_id,
+        density,
+        operator,
+        num_runs,
+        device,
+        extra_meta,
+    ) = _core.parse_av(path.read_bytes(), path.name)
+    mean, mode, median, std, skew, excess_kurtosis, fw_mean, fw_median, fw_std, fw_skew, fw_kurt = (
+        device
     )
 
     return LSRecord(
         path=path,
-        classes_um=sections.classes,
+        classes_um=classes_um,
         values=values,
         concentration=concentration,
-        group_id=sections.meta.get("GroupID"),
-        density=_resolve_density(sections.meta),
-        operator=sections.meta.get("Operator"),
-        num_runs=_resolve_num_runs(sections.meta, sections.extra_meta),
-        extra_meta=sections.extra_meta,
-        **sections.stats,
+        group_id=group_id,
+        density=density,
+        operator=operator,
+        num_runs=num_runs,
+        device_mean_um=mean,
+        device_mode_um=mode,
+        device_median_um=median,
+        device_std_um=std,
+        device_skew=skew,
+        device_excess_kurtosis=excess_kurtosis,
+        device_fw_mean_phi=fw_mean,
+        device_fw_median_phi=fw_median,
+        device_fw_std_phi=fw_std,
+        device_fw_skew=fw_skew,
+        device_fw_kurt=fw_kurt,
+        extra_meta=dict(extra_meta),
     )
