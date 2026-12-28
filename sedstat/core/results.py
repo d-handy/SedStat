@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from sedstat.core.classification import ClassificationScheme
+from sedstat.core.conventions import ArithmeticMidpoint, PercentileInterpolation
 
 
 @dataclass
@@ -133,13 +134,18 @@ class GrainSizeResult:
     descriptions: dict[str, str | None] = field(default_factory=dict[str, str | None])
     # Which classification scheme produced the descriptions
     scheme: ClassificationScheme = field(default=ClassificationScheme.GRADISTAT)
+    # Conventions the statistics were computed with
+    percentile_interpolation: PercentileInterpolation = field(default=PercentileInterpolation.PHI)
+    arithmetic_midpoint: ArithmeticMidpoint = field(default=ArithmeticMidpoint.ARITHMETIC)
 
     def to_dict(self) -> dict[str, float | str | None]:
         """Flat dict suitable for a DataFrame row.
 
-        Every value is a float except ``finest_lower_assumed``, a bool, and
-        the ``desc_*`` entries, which carry the classification strings from
-        ``descriptions``, or ``None`` where the statistic is NaN.
+        Every value is a float except ``finest_lower_assumed``, a bool,
+        ``percentile_interpolation`` and ``arithmetic_midpoint``, the member
+        names of the conventions used, and the ``desc_*`` entries, which
+        carry the classification strings from ``descriptions``, or ``None``
+        where the statistic is NaN.
         """
         return {
             # Arithmetic
@@ -195,6 +201,9 @@ class GrainSizeResult:
             # Lower boundary of the finest class
             "finest_lower_um": self.finest_lower_um,
             "finest_lower_assumed": self.finest_lower_assumed,
+            # Conventions
+            "percentile_interpolation": self.percentile_interpolation.name,
+            "arithmetic_midpoint": self.arithmetic_midpoint.name,
             # Descriptions
             **{f"desc_{k}": v for k, v in self.descriptions.items()},
         }

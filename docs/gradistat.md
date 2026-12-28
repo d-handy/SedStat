@@ -1,12 +1,16 @@
-# Differences from GRADISTAT v9.1
+# Differences from GRADISTAT and the LS 13 320 software
 
 SedStat follows the methods of Blott and Pye (2001), which GRADISTAT
-implements. Where the two differ, this page says how and why. The GRADISTAT
-behaviour below is read from the v9.1 workbook: the VBA module `Module1` and
-the formulas of its hidden sheet "Calculations". It has not yet been compared
-with GRADISTAT output.
+implements. Where SedStat differs from GRADISTAT v9.1 or from the software of
+the Beckman Coulter LS 13 320, this page says how and why.
 
-## Lower boundary of the finest class
+## GRADISTAT v9.1
+
+The GRADISTAT behaviour below is read from the v9.1 workbook: the VBA module
+`Module1` and the formulas of its hidden sheet "Calculations". It has not yet
+been compared with GRADISTAT output.
+
+### Lower boundary of the finest class
 
 GRADISTAT takes sieve sizes as lower class boundaries, so every class has a
 real lower boundary except the pan. SedStat takes upper boundaries, so its
@@ -49,3 +53,46 @@ pan), P5 depends on the boundary:
 | not set (31.75 µm assumed) | 44.7 µm |
 | 3.9 | 15.7 µm |
 | 2.0 | 11.2 µm |
+
+## LS 13 320 software
+
+The LS 13 320 writes its own statistics into the `[SizeStats]` section of a
+`.$av` file; `read_ls_file` returns them as the `device_*` fields of
+`LSRecord`. Computed from the same channels, SedStat's defaults differ from
+them in three conventions:
+
+| Statistic | LS 13 320 software | SedStat default |
+|---|---|---|
+| Percentiles, and the Folk and Ward statistics built from them | linear in µm within a channel | linear in phi, as GRADISTAT |
+| Arithmetic mean and standard deviation | logarithmic channel centre, `sqrt(lower * upper)` | arithmetic midpoint, `(lower + upper) / 2`, as Blott and Pye (2001) |
+| Kurtosis | excess kurtosis, kurtosis − 3 | kurtosis |
+
+The software's manual (PN B05577AA, appendix C) says that its statistics use
+the logarithmic centre of each channel. It does not describe the
+interpolation; that was found by comparing the two.
+
+The first two are parameters of `compute_all`. With
+
+```python
+from sedstat.core import ArithmeticMidpoint, PercentileInterpolation, compute_all
+
+result = compute_all(
+    record.classes_um,
+    record.values,
+    percentile_interpolation=PercentileInterpolation.UM,
+    arithmetic_midpoint=ArithmeticMidpoint.LOGARITHMIC,
+)
+```
+
+SedStat reproduces the percentiles, the arithmetic mean and standard
+deviation and the Folk and Ward statistics of an LS 13 320 `.$av` file to the
+six significant digits the file holds. The percentile interpolation also
+applies to the fractions, where a fraction limit falls inside a channel.
+
+Kurtosis is not a parameter: the `Classifier` thresholds refer to kurtosis
+without the − 3, so the device value is stored as
+`LSRecord.device_excess_kurtosis` and compares with
+`result.arithmetic.kurtosis - 3`.
+
+With the defaults, D50 of that file is 0.03 % finer and the arithmetic mean
+0.11 % coarser than the device's values.

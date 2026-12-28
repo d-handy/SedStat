@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from sedstat.core.bimodality import bimodality_coefficient, detect_modes
 from sedstat.core.classification import ClassificationScheme, Classifier
+from sedstat.core.conventions import ArithmeticMidpoint, PercentileInterpolation
 from sedstat.core.fractions import compute_fractions
 from sedstat.core.results import (
     FolkWardStats,
@@ -21,12 +22,14 @@ from sedstat.core.statistics import compute_all, compute_percentile
 from sedstat.core.stokes import stokes_settling_diameter_um
 
 __all__ = [
+    "ArithmeticMidpoint",
     "ClassificationScheme",
     "Classifier",
     "FolkWardStats",
     "Fractions",
     "GrainSizeResult",
     "MomentStats",
+    "PercentileInterpolation",
     "Percentiles",
     "bimodality_coefficient",
     "compute_all",

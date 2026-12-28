@@ -5,10 +5,13 @@
 //! sum to 100.
 
 use std::fmt;
+use std::str::FromStr;
 
 use crate::classification::{Measure, Scheme, classify};
 use crate::fractions::{self, Fractions};
-use crate::percentiles::{self, PercentileError, Percentiles, interp, phi};
+use crate::percentiles::{
+    self, PercentileError, PercentileInterpolation, Percentiles, interp, phi,
+};
 
 // Instrument exports rarely sum to exactly 100 % (vendor rounding, a partly
 // obscured run). A total outside this band usually means a unit mismatch or
@@ -47,6 +50,8 @@ pub enum StatisticsError {
         upper: f64,
     },
     FinestLowerWithBoundaries,
+    UnknownInterpolation(String),
+    UnknownMidpoint(String),
 }
 
 impl fmt::Display for StatisticsError {
@@ -104,6 +109,10 @@ impl fmt::Display for StatisticsError {
                  boundaries; classes_um[0] already is the lower boundary of the \
                  finest class."
             ),
+            Self::UnknownInterpolation(name) => {
+                write!(f, "Unknown percentile interpolation {name:?}.")
+            }
+            Self::UnknownMidpoint(name) => write!(f, "Unknown arithmetic midpoint {name:?}."),
         }
     }
 }
@@ -118,6 +127,30 @@ impl From<PercentileError> for StatisticsError {
                 first: "cumul",
                 second: "boundaries_um",
             },
+            PercentileError::UnknownInterpolation(name) => Self::UnknownInterpolation(name),
+        }
+    }
+}
+
+/// Class midpoint used by the arithmetic method of moments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArithmeticMidpoint {
+    /// Mean of the two class boundaries, as in Blott & Pye (2001).
+    Arithmetic,
+    /// Geometric mean of the two class boundaries, the logarithmic centre
+    /// the Beckman Coulter LS 13 320 software uses.
+    Logarithmic,
+}
+
+impl FromStr for ArithmeticMidpoint {
+    type Err = StatisticsError;
+
+    /// Parses the member name of the Python `ArithmeticMidpoint`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "ARITHMETIC" => Ok(Self::Arithmetic),
+            "LOGARITHMIC" => Ok(Self::Logarithmic),
+            _ => Err(StatisticsError::UnknownMidpoint(s.to_string())),
         }
     }
 }
@@ -271,7 +304,10 @@ pub fn moments_logarithmic(
     })
 }
 
-/// Phi values at the Folk & Ward percentiles 5, 16, 25, 50, 75, 84, 95.
+/// The percentiles the Folk & Ward measures use.
+const FOLK_WARD_PERCENTILES: [f64; 7] = [5.0, 16.0, 25.0, 50.0, 75.0, 84.0, 95.0];
+
+/// Phi values at [`FOLK_WARD_PERCENTILES`], interpolated in phi.
 fn folk_ward_phi(
     cumul: &[f64],
     phi: &[f64],
@@ -286,7 +322,7 @@ fn folk_ward_phi(
             second,
         });
     }
-    Ok([5.0, 16.0, 25.0, 50.0, 75.0, 84.0, 95.0].map(|pct| interp(pct, cumul, phi)))
+    Ok(FOLK_WARD_PERCENTILES.map(|pct| interp(pct, cumul, phi)))
 }
 
 /// Folk & Ward (1957) graphical measures in phi (Table IId).
@@ -294,14 +330,18 @@ fn folk_ward_phi(
 /// `phi` holds the class boundaries in phi matching the cumulative
 /// percentages in `cumul`, fine to coarse.
 pub fn folk_ward_logarithmic(cumul: &[f64], phi: &[f64]) -> Result<FolkWardStats, StatisticsError> {
-    let [p5, p16, p25, p50, p75, p84, p95] = folk_ward_phi(cumul, phi, "phi")?;
-    Ok(FolkWardStats {
+    Ok(folk_ward_log_from(folk_ward_phi(cumul, phi, "phi")?))
+}
+
+/// Folk & Ward phi measures from P5, P16, P25, P50, P75, P84 and P95 in phi.
+fn folk_ward_log_from([p5, p16, p25, p50, p75, p84, p95]: [f64; 7]) -> FolkWardStats {
+    FolkWardStats {
         mean: (p16 + p50 + p84) / 3.0,
         std: (p16 - p84) / 4.0 + (p5 - p95) / 6.6,
         skewness: safe_ratio(p16 + p84 - 2.0 * p50, 2.0 * (p16 - p84))
             + safe_ratio(p5 + p95 - 2.0 * p50, 2.0 * (p5 - p95)),
         kurtosis: safe_ratio(p5 - p95, 2.44 * (p25 - p75)),
-    })
+    }
 }
 
 /// Folk & Ward graphical measures on natural logs of µm percentiles (Table IIe).
@@ -311,15 +351,20 @@ pub fn folk_ward_logarithmic(cumul: &[f64], phi: &[f64]) -> Result<FolkWardStats
 /// relative to the phi method: positive means a coarse tail.
 pub fn folk_ward_geometric(cumul: &[f64], um: &[f64]) -> Result<FolkWardStats, StatisticsError> {
     let phi_curve: Vec<f64> = um.iter().map(|&d| phi(d)).collect();
-    let [l5, l16, l25, l50, l75, l84, l95] =
-        folk_ward_phi(cumul, &phi_curve, "um")?.map(|p| (1000.0 * 2f64.powf(-p)).ln());
-    Ok(FolkWardStats {
+    Ok(folk_ward_geo_from(folk_ward_phi(cumul, &phi_curve, "um")?))
+}
+
+/// Folk & Ward geometric measures from the same percentiles as
+/// [`folk_ward_log_from`], in phi.
+fn folk_ward_geo_from(percentiles_phi: [f64; 7]) -> FolkWardStats {
+    let [l5, l16, l25, l50, l75, l84, l95] = percentiles_phi.map(|p| (1000.0 * 2f64.powf(-p)).ln());
+    FolkWardStats {
         mean: ((l16 + l50 + l84) / 3.0).exp(),
         std: ((l84 - l16) / 4.0 + (l95 - l5) / 6.6).exp(),
         skewness: safe_ratio(l16 + l84 - 2.0 * l50, 2.0 * (l84 - l16))
             + safe_ratio(l5 + l95 - 2.0 * l50, 2.0 * (l95 - l5)),
         kurtosis: safe_ratio(l95 - l5, 2.44 * (l75 - l25)),
-    })
+    }
 }
 
 /// All five methods, the percentiles, the fractions and the class names of
@@ -488,12 +533,18 @@ pub fn compute_percentile(
     values: &[f64],
     pct: f64,
     finest_lower_um: Option<f64>,
+    interpolation: PercentileInterpolation,
 ) -> Result<f64, StatisticsError> {
     let values = normalised(classes_um, values)?;
     check_finest_lower(classes_um, values.len(), finest_lower_um)?;
     let (lower, upper) = class_bounds_um(classes_um, values.len(), finest_lower_um);
     let (cumul, um) = anchored_curve(&lower, &upper, &values);
-    Ok(percentiles::compute_percentile(&cumul, &um, pct)?)
+    Ok(percentiles::compute_percentile(
+        &cumul,
+        &um,
+        pct,
+        interpolation,
+    )?)
 }
 
 /// Class names of the Folk & Ward and moment statistics, in the key order of
@@ -537,11 +588,17 @@ fn descriptions(
 /// With upper bounds only, `finest_lower_um` sets the lower boundary of the
 /// finest class. Without it, the boundary is assumed as in
 /// `class_bounds_um`, and fractions with a limit inside that class are NaN.
+///
+/// `interpolation` sets the size axis within a class for the percentiles,
+/// the Folk & Ward measures and the fractions; `midpoint` sets the class
+/// midpoint of the arithmetic method of moments.
 pub fn compute_all(
     classes_um: &[f64],
     values: &[f64],
     scheme: Scheme,
     finest_lower_um: Option<f64>,
+    interpolation: PercentileInterpolation,
+    midpoint: ArithmeticMidpoint,
 ) -> Result<Statistics, StatisticsError> {
     let values = normalised(classes_um, values)?;
     check_finest_lower(classes_um, values.len(), finest_lower_um)?;
@@ -551,26 +608,36 @@ pub fn compute_all(
         .zip(&upper)
         .map(|(&l, &u)| (l * u).sqrt())
         .collect();
-    // The arithmetic method needs arithmetic midpoints; using the geometric
-    // ones is a 1.5 % error against GRADISTAT v9.1.
-    let mid_um_arith: Vec<f64> = lower
-        .iter()
-        .zip(&upper)
-        .map(|(&l, &u)| (l + u) / 2.0)
-        .collect();
+    // Blott & Pye's arithmetic method needs arithmetic midpoints; using the
+    // geometric ones is a 1.5 % error against GRADISTAT v9.1.
+    let mid_um_arith: Vec<f64> = match midpoint {
+        ArithmeticMidpoint::Arithmetic => lower
+            .iter()
+            .zip(&upper)
+            .map(|(&l, &u)| (l + u) / 2.0)
+            .collect(),
+        ArithmeticMidpoint::Logarithmic => mid_um.clone(),
+    };
     let mid_phi: Vec<f64> = mid_um.iter().map(|&m| phi(m)).collect();
     let (cumul, um) = anchored_curve(&lower, &upper, &values);
     let phi_curve: Vec<f64> = um.iter().map(|&d| phi(d)).collect();
     let geometric = moments_geometric(&mid_um, &values)?;
     let logarithmic = moments_logarithmic(&mid_phi, &values)?;
-    let folk_ward_log = folk_ward_logarithmic(&cumul, &phi_curve)?;
-    let folk_ward_geo = folk_ward_geometric(&cumul, &um)?;
+    let folk_ward_percentiles =
+        FOLK_WARD_PERCENTILES.map(|pct| interpolation.phi_at(pct, &cumul, &um, &phi_curve));
+    let folk_ward_log = folk_ward_log_from(folk_ward_percentiles);
+    let folk_ward_geo = folk_ward_geo_from(folk_ward_percentiles);
     // The lower boundary of the finest class is known if it was given, or
     // irrelevant if that class is empty; otherwise it is assumed.
     let start_known =
         classes_um.len() == values.len() + 1 || finest_lower_um.is_some() || values[0] <= 0.0;
-    let fractions =
-        fractions::fractions_from_curve(&cumul, &um, start_known, scheme.silt_sand_boundary());
+    let fractions = fractions::fractions_from_curve(
+        &cumul,
+        &um,
+        start_known,
+        scheme.silt_sand_boundary(),
+        interpolation,
+    );
     Ok(Statistics {
         arithmetic: moments_arithmetic(&mid_um_arith, &values)?,
         descriptions: descriptions(
@@ -584,7 +651,7 @@ pub fn compute_all(
         logarithmic,
         folk_ward_log,
         folk_ward_geo,
-        percentiles: percentiles::compute_percentiles(&cumul, &um)?,
+        percentiles: percentiles::compute_percentiles(&cumul, &um, interpolation)?,
         fractions,
         finest_lower_um: lower[0],
         finest_lower_assumed: !start_known,
@@ -595,6 +662,9 @@ pub fn compute_all(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const INTERP_PHI: PercentileInterpolation = PercentileInterpolation::Phi;
+    const ARITH: ArithmeticMidpoint = ArithmeticMidpoint::Arithmetic;
 
     const MID_UM: [f64; 4] = [93.75, 187.5, 375.0, 750.0];
     const VALUES: [f64; 4] = [10.0, 30.0, 40.0, 20.0];
@@ -752,7 +822,15 @@ mod tests {
             (mid[0] - (125.0f64 * 250.0).sqrt()).abs() < 1e-10,
             "{mid:?}"
         );
-        let s = compute_all(&[250.0], &[100.0], Scheme::Gradistat, None).unwrap();
+        let s = compute_all(
+            &[250.0],
+            &[100.0],
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         assert!(s.folk_ward_geo.mean.is_finite(), "{s:?}");
     }
 
@@ -777,21 +855,36 @@ mod tests {
         let (lower, upper) = class_bounds_um(&classes, values.len(), None);
         let (cumul, um) = anchored_curve(&lower, &upper, &values);
         assert_eq!(
-            compute_percentile(&classes, &values, 42.0, None).unwrap(),
-            percentiles::compute_percentile(&cumul, &um, 42.0).unwrap()
+            compute_percentile(&classes, &values, 42.0, None, INTERP_PHI).unwrap(),
+            percentiles::compute_percentile(&cumul, &um, 42.0, INTERP_PHI).unwrap()
         );
     }
 
     #[test]
     fn compute_all_normalises_to_100() {
-        let s = compute_all(&[0.5, 1.0, 2.0], &[39.0, 60.0], Scheme::Gradistat, None).unwrap();
+        let s = compute_all(
+            &[0.5, 1.0, 2.0],
+            &[39.0, 60.0],
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         let total: f64 = s.values.iter().sum();
         assert!((total - 100.0).abs() < 1e-12, "{:?}", s.values);
         assert_eq!(
             s.percentiles,
-            compute_all(&[0.5, 1.0, 2.0], &s.values, Scheme::Gradistat, None)
-                .unwrap()
-                .percentiles
+            compute_all(
+                &[0.5, 1.0, 2.0],
+                &s.values,
+                Scheme::Gradistat,
+                None,
+                INTERP_PHI,
+                ARITH
+            )
+            .unwrap()
+            .percentiles
         );
     }
 
@@ -817,13 +910,26 @@ mod tests {
         ];
         for (classes, values, err) in cases {
             assert_eq!(
-                compute_all(classes, values, Scheme::Gradistat, None),
+                compute_all(classes, values, Scheme::Gradistat, None, INTERP_PHI, ARITH),
                 Err(err.clone()),
                 "{classes:?}"
             );
-            assert_eq!(compute_percentile(classes, values, 50.0, None), Err(err));
+            assert_eq!(
+                compute_percentile(classes, values, 50.0, None, INTERP_PHI),
+                Err(err)
+            );
         }
-        assert!(compute_all(&[1.0, 2.0], &[40.0, 60.0], Scheme::Gradistat, None).is_ok());
+        assert!(
+            compute_all(
+                &[1.0, 2.0],
+                &[40.0, 60.0],
+                Scheme::Gradistat,
+                None,
+                INTERP_PHI,
+                ARITH
+            )
+            .is_ok()
+        );
     }
 
     #[test]
@@ -833,7 +939,8 @@ mod tests {
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut v = values;
             v[2] = bad;
-            let err = compute_all(&classes, &v, Scheme::Gradistat, None).unwrap_err();
+            let err =
+                compute_all(&classes, &v, Scheme::Gradistat, None, INTERP_PHI, ARITH).unwrap_err();
             assert!(
                 matches!(
                     err,
@@ -847,7 +954,7 @@ mod tests {
             );
             let mut c = classes;
             c[4] = bad;
-            let err = compute_percentile(&c, &values, 50.0, None).unwrap_err();
+            let err = compute_percentile(&c, &values, 50.0, None, INTERP_PHI).unwrap_err();
             assert!(
                 matches!(
                     err,
@@ -877,6 +984,8 @@ mod tests {
             &[0.0, 100.0, 0.0],
             Scheme::Gradistat,
             None,
+            INTERP_PHI,
+            ARITH,
         )
         .unwrap();
         assert_eq!(s.geometric.std, 1.0, "{s:?}");
@@ -892,20 +1001,91 @@ mod tests {
         let classes = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
         let values = [30.0, 40.0, 30.0, 0.0, 0.0];
         assert_eq!(
-            compute_percentile(&classes, &values, 100.0, None).unwrap(),
+            compute_percentile(&classes, &values, 100.0, None, INTERP_PHI).unwrap(),
             8.0
         );
         // A total that rounds up to 100.00000000000001 gives the same bound.
         let rounded_up = [30.0, 40.0, 30.000000000000014, 0.0, 0.0];
         assert_eq!(
-            compute_percentile(&classes, &rounded_up, 100.0, None).unwrap(),
+            compute_percentile(&classes, &rounded_up, 100.0, None, INTERP_PHI).unwrap(),
             8.0
         );
         // Empty fine classes: P0 is the lower bound of the first occupied class.
         let fine_empty = [0.0, 0.0, 30.0, 40.0, 30.0];
         assert_eq!(
-            compute_percentile(&classes, &fine_empty, 0.0, None).unwrap(),
+            compute_percentile(&classes, &fine_empty, 0.0, None, INTERP_PHI).unwrap(),
             4.0
+        );
+    }
+
+    #[test]
+    fn um_interpolation_moves_percentiles_and_fractions() {
+        // One class from 40 to 80 µm. Halfway in µm is 60 µm, halfway in phi
+        // sqrt(40 * 80) = 56.57 µm. The share below 63 µm is 23/40 in µm and
+        // log2(63/40) in phi.
+        let all = |interpolation| {
+            compute_all(
+                &[40.0, 80.0],
+                &[100.0],
+                Scheme::Gradistat,
+                None,
+                interpolation,
+                ARITH,
+            )
+            .unwrap()
+        };
+        let um = all(PercentileInterpolation::Um);
+        let in_phi = all(INTERP_PHI);
+        assert!(
+            close(um.percentiles.p50, 60.0, 1e-12),
+            "{}",
+            um.percentiles.p50
+        );
+        assert!(close(in_phi.percentiles.p50, 3200f64.sqrt(), 1e-12));
+        assert!(close(um.fractions.coarse_silt, 57.5, 1e-12));
+        assert!(close(
+            in_phi.fractions.coarse_silt,
+            100.0 * (63.0f64 / 40.0).log2(),
+            1e-12
+        ));
+        let fw_mean = (phi(46.4) + phi(60.0) + phi(73.6)) / 3.0;
+        assert!(close(um.folk_ward_log.mean, fw_mean, 1e-12));
+    }
+
+    #[test]
+    fn logarithmic_midpoint_changes_only_the_arithmetic_moments() {
+        let all = |midpoint| {
+            compute_all(
+                &[8.0, 16.0, 32.0],
+                &[50.0, 50.0],
+                Scheme::Gradistat,
+                None,
+                INTERP_PHI,
+                midpoint,
+            )
+            .unwrap()
+        };
+        let arith = all(ARITH);
+        let log = all(ArithmeticMidpoint::Logarithmic);
+        // Midpoints 12 and 24 µm against sqrt(128) and sqrt(512) µm.
+        assert!(close(arith.arithmetic.mean, 18.0, 1e-12));
+        assert!(close(
+            log.arithmetic.mean,
+            (128f64.sqrt() + 512f64.sqrt()) / 2.0,
+            1e-12
+        ));
+        assert_eq!(arith.geometric, log.geometric);
+        assert_eq!(arith.folk_ward_log, log.folk_ward_log);
+        assert_eq!(arith.percentiles, log.percentiles);
+    }
+
+    #[test]
+    fn parses_the_python_midpoint_names() {
+        assert_eq!("ARITHMETIC".parse(), Ok(ArithmeticMidpoint::Arithmetic));
+        assert_eq!("LOGARITHMIC".parse(), Ok(ArithmeticMidpoint::Logarithmic));
+        assert_eq!(
+            "log".parse::<ArithmeticMidpoint>(),
+            Err(StatisticsError::UnknownMidpoint("log".to_string()))
         );
     }
 
@@ -940,6 +1120,8 @@ mod tests {
             &[10.0, 25.0, 35.0, 20.0, 10.0],
             Scheme::Gradistat,
             None,
+            INTERP_PHI,
+            ARITH,
         )
         .unwrap();
         let keys: Vec<&str> = s.descriptions.iter().map(|&(k, _)| k).collect();
@@ -978,8 +1160,16 @@ mod tests {
         // sand under USDA's 50 µm.
         let classes = [50.0, 63.0];
         let values = [100.0];
-        let gradistat = compute_all(&classes, &values, Scheme::Gradistat, None).unwrap();
-        let usda = compute_all(&classes, &values, Scheme::Usda, None).unwrap();
+        let gradistat = compute_all(
+            &classes,
+            &values,
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
+        let usda = compute_all(&classes, &values, Scheme::Usda, None, INTERP_PHI, ARITH).unwrap();
         assert_eq!(gradistat.fractions.coarse_silt, 100.0);
         assert_eq!(usda.fractions.fine_sand, 100.0);
     }
@@ -988,9 +1178,25 @@ mod tests {
     fn fractions_use_the_given_lower_boundary_only() {
         // With n + 1 boundaries the finest class has a real lower boundary
         // and is split at 2 µm; with upper bounds only it is not resolved.
-        let given = compute_all(&[1.0, 4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat, None).unwrap();
+        let given = compute_all(
+            &[1.0, 4.0, 63.0],
+            &[50.0, 50.0],
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         assert!((given.fractions.clay - 25.0).abs() < 1e-12);
-        let upper_only = compute_all(&[4.0, 63.0], &[50.0, 50.0], Scheme::Gradistat, None).unwrap();
+        let upper_only = compute_all(
+            &[4.0, 63.0],
+            &[50.0, 50.0],
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         assert!(upper_only.fractions.clay.is_nan());
     }
 
@@ -1001,6 +1207,8 @@ mod tests {
             &[0.0, 100.0, 0.0],
             Scheme::Gradistat,
             None,
+            INTERP_PHI,
+            ARITH,
         )
         .unwrap();
         let geo_skewness = s.descriptions.iter().find(|&&(k, _)| k == "geo_skewness");
@@ -1013,7 +1221,15 @@ mod tests {
 
     #[test]
     fn finest_lower_boundary_is_assumed_without_the_parameter() {
-        let s = compute_all(&PAN_CLASSES, &PAN_VALUES, Scheme::Gradistat, None).unwrap();
+        let s = compute_all(
+            &PAN_CLASSES,
+            &PAN_VALUES,
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         assert!(s.finest_lower_assumed);
         assert!((s.finest_lower_um - 63.0 * 63.0 / 125.0).abs() < 1e-12);
         // P5 lies halfway through the pan in phi: sqrt(31.752 * 63).
@@ -1023,13 +1239,29 @@ mod tests {
 
     #[test]
     fn finest_lower_um_sets_the_lower_boundary_of_the_finest_class() {
-        let assumed = compute_all(&PAN_CLASSES, &PAN_VALUES, Scheme::Gradistat, None).unwrap();
-        let s = compute_all(&PAN_CLASSES, &PAN_VALUES, Scheme::Gradistat, Some(2.0)).unwrap();
+        let assumed = compute_all(
+            &PAN_CLASSES,
+            &PAN_VALUES,
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
+        let s = compute_all(
+            &PAN_CLASSES,
+            &PAN_VALUES,
+            Scheme::Gradistat,
+            Some(2.0),
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         assert!(!s.finest_lower_assumed);
         assert_eq!(s.finest_lower_um, 2.0);
         assert!((s.percentiles.p5 - (2.0_f64 * 63.0).sqrt()).abs() < 1e-9);
         assert_eq!(
-            compute_percentile(&PAN_CLASSES, &PAN_VALUES, 5.0, Some(2.0)).unwrap(),
+            compute_percentile(&PAN_CLASSES, &PAN_VALUES, 5.0, Some(2.0), INTERP_PHI).unwrap(),
             s.percentiles.p5
         );
         // P16 and above lie outside the pan and do not change.
@@ -1045,11 +1277,27 @@ mod tests {
     #[test]
     fn finest_lower_is_not_assumed_when_given_or_irrelevant() {
         let boundaries = [2.0, 63.0, 125.0, 250.0];
-        let s = compute_all(&boundaries, &PAN_VALUES, Scheme::Gradistat, None).unwrap();
+        let s = compute_all(
+            &boundaries,
+            &PAN_VALUES,
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         assert!(!s.finest_lower_assumed);
         assert_eq!(s.finest_lower_um, 2.0);
         let empty_pan = [0.0, 50.0, 50.0];
-        let s = compute_all(&PAN_CLASSES, &empty_pan, Scheme::Gradistat, None).unwrap();
+        let s = compute_all(
+            &PAN_CLASSES,
+            &empty_pan,
+            Scheme::Gradistat,
+            None,
+            INTERP_PHI,
+            ARITH,
+        )
+        .unwrap();
         assert!(!s.finest_lower_assumed);
     }
 
@@ -1089,11 +1337,19 @@ mod tests {
             (&[2.0, 63.0, 125.0, 250.0], 1.0, FinestLowerWithBoundaries),
         ];
         for (classes, value, expected) in cases {
-            let err =
-                compute_all(classes, &PAN_VALUES, Scheme::Gradistat, Some(value)).unwrap_err();
+            let err = compute_all(
+                classes,
+                &PAN_VALUES,
+                Scheme::Gradistat,
+                Some(value),
+                INTERP_PHI,
+                ARITH,
+            )
+            .unwrap_err();
             // NaN != NaN, so compare the messages.
             assert_eq!(err.to_string(), expected.to_string(), "{value}");
-            let err = compute_percentile(classes, &PAN_VALUES, 50.0, Some(value)).unwrap_err();
+            let err = compute_percentile(classes, &PAN_VALUES, 50.0, Some(value), INTERP_PHI)
+                .unwrap_err();
             assert_eq!(err.to_string(), expected.to_string(), "{value}");
         }
     }

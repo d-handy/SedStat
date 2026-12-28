@@ -7,7 +7,8 @@ mod _core {
     use sedstat_core::bimodality;
     use sedstat_core::classification::{self, Measure, Scheme};
     use sedstat_core::fractions::{self, Fractions};
-    use sedstat_core::statistics::{self, FolkWardStats, MomentStats};
+    use sedstat_core::percentiles::PercentileInterpolation;
+    use sedstat_core::statistics::{self, ArithmeticMidpoint, FolkWardStats, MomentStats};
     use sedstat_core::stokes;
 
     fn value_error(e: impl std::fmt::Display) -> PyErr {
@@ -85,14 +86,17 @@ mod _core {
     }
 
     #[pyfunction]
-    #[pyo3(signature = (classes_um, values, pct, finest_lower_um=None))]
+    #[pyo3(signature = (classes_um, values, pct, finest_lower_um=None, percentile_interpolation="PHI"))]
     fn compute_percentile(
         classes_um: Vec<f64>,
         values: Vec<f64>,
         pct: f64,
         finest_lower_um: Option<f64>,
+        percentile_interpolation: &str,
     ) -> PyResult<f64> {
-        statistics::compute_percentile(&classes_um, &values, pct, finest_lower_um)
+        let interpolation: PercentileInterpolation =
+            percentile_interpolation.parse().map_err(value_error)?;
+        statistics::compute_percentile(&classes_um, &values, pct, finest_lower_um, interpolation)
             .map_err(value_error)
     }
 
@@ -111,16 +115,35 @@ mod _core {
     );
 
     #[pyfunction]
-    #[pyo3(signature = (classes_um, values, scheme, finest_lower_um=None))]
+    #[pyo3(signature = (
+        classes_um,
+        values,
+        scheme,
+        finest_lower_um=None,
+        percentile_interpolation="PHI",
+        arithmetic_midpoint="ARITHMETIC",
+    ))]
     fn compute_all(
         classes_um: Vec<f64>,
         values: Vec<f64>,
         scheme: &str,
         finest_lower_um: Option<f64>,
+        percentile_interpolation: &str,
+        arithmetic_midpoint: &str,
     ) -> PyResult<AllStatistics> {
         let scheme: Scheme = scheme.parse().map_err(value_error)?;
-        let s = statistics::compute_all(&classes_um, &values, scheme, finest_lower_um)
-            .map_err(value_error)?;
+        let interpolation: PercentileInterpolation =
+            percentile_interpolation.parse().map_err(value_error)?;
+        let midpoint: ArithmeticMidpoint = arithmetic_midpoint.parse().map_err(value_error)?;
+        let s = statistics::compute_all(
+            &classes_um,
+            &values,
+            scheme,
+            finest_lower_um,
+            interpolation,
+            midpoint,
+        )
+        .map_err(value_error)?;
         let p = s.percentiles;
         Ok((
             s.values,

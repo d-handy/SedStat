@@ -14,12 +14,15 @@ def compute_percentile(
     values: list[float],
     pct: float,
     finest_lower_um: float | None = None,
+    percentile_interpolation: str = "PHI",
 ) -> float: ...
 def compute_all(
     classes_um: list[float],
     values: list[float],
     scheme: str,
     finest_lower_um: float | None = None,
+    percentile_interpolation: str = "PHI",
+    arithmetic_midpoint: str = "ARITHMETIC",
 ) -> tuple[
     list[float],
     list[list[float]],
